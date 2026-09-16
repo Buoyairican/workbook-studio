@@ -1,0 +1,436 @@
+{
+  "purpose": "Immutable hashes of saved legacy workbook inputs and outputs",
+  "schema_version": 1,
+  "workspaces": {
+    "1st_and_2nd_Grade_Grammar_Workbook": {
+      "content_pages": 80,
+      "files": {
+        "content/batch-01.json": {
+          "sha256": "fea0d54618cd975db6d5ea0a9da0b8f3e8d9be6ff73e57de3ffe6a93fc512608",
+          "size": 4033
+        },
+        "content/batch-02.json": {
+          "sha256": "639aeacc725e46d7c85c133e3a5e4fa8851dc216d629aba6f41311d6a1d223b1",
+          "size": 4155
+        },
+        "content/batch-03.json": {
+          "sha256": "5d34ff3444132438904701de0154ae0fa4c1c74929cad126f7c4bfc5d2a13bbe",
+          "size": 3694
+        },
+        "content/batch-04.json": {
+          "sha256": "9ae7bfd2740efd33c0ec5e9007c968fefca40bd54ebe81e5ec2889aac209c112",
+          "size": 4067
+        },
+        "content/batch-05.json": {
+          "sha256": "653da04733b90b9e8cbfcebd68a8b3679957c6e51563a947a5920407ab922c68",
+          "size": 3837
+        },
+        "content/batch-06.json": {
+          "sha256": "e0986ab83d33501323b2f51391abd5e5d98418cd24d022be98630ab1619d880e",
+          "size": 4033
+        },
+        "content/batch-07.json": {
+          "sha256": "eb9b5cc900c95b8ca038f6a25768b8f1b1bd9347c744765bafdaa9dd3b1624fc",
+          "size": 4003
+        },
+        "content/batch-08.json": {
+          "sha256": "d67f30766118809cf5fe4db8755241cb3e647207ddaeeef098cc902424d52026",
+          "size": 4376
+        },
+        "content/batch-09.json": {
+          "sha256": "e4c58cbe3c02541b3266b54a44679cd25691fca107d073db6a3e9e19173b4980",
+          "size": 4063
+        },
+        "content/batch-10.json": {
+          "sha256": "8a6868d24c434c70bc638cafbee0c1e655add1108eee07dfefa839d17c086336",
+          "size": 4108
+        },
+        "intro.json": {
+          "sha256": "d2ac4b0602d08f62a57160b58106009a1bde58565b20dc1951a43ef327751964",
+          "size": 494
+        },
+        "meta.json": {
+          "sha256": "932c7c0a54398909a415daaf895b24c05175a2e352373686edf212be13d773b2",
+          "size": 184
+        },
+        "out/book.html": {
+          "sha256": "5acc3060478765247e06d5d11bd8dcb7f63dae1ebf5b7d309c0e457a1a5506a0",
+          "size": 316911
+        },
+        "out/book.pdf": {
+          "sha256": "af6534c44fe5d14d28bd78d123808f992d7c57b12408e27c7ac16a6d05180c5c",
+          "size": 2009749
+        },
+        "out/plan.html": {
+          "sha256": "2d8d9ed5f26a82b816cdc465fcdbc8c642ab34b0826f66005235a3180eef2ff7",
+          "size": 27503
+        },
+        "plan.json": {
+          "sha256": "733d72c1bcebf70910ac2924fe1f5e7a2edbd57474c1c3f84fb298afea94f4ce",
+          "size": 23954
+        }
+      },
+      "title": "1st and 2nd Grade Grammar Workbook",
+      "trim": "6x9 (legacy default)"
+    },
+    "3rd_and_4th_Grade_Grammar_Workbook": {
+      "content_pages": 80,
+      "files": {
+        "content/batch-01.json": {
+          "sha256": "0fcaf09a2243cb5dd1dc641ea5340d54cc03bb7bb1dcf393b65a56537a61b005",
+          "size": 5468
+        },
+        "content/batch-02.json": {
+          "sha256": "594442a786864fcacb461afa127cd73697d44f477e4a63986d4e58c8c20ef351",
+          "size": 5886
+        },
+        "content/batch-03.json": {
+          "sha256": "054560d04fba5242bd23812ffd842bcf37d4eb99a6dd0d0effa67463c70f0fb9",
+          "size": 6219
+        },
+        "content/batch-04.json": {
+          "sha256": "0a0bd4b31b342b5e75cdb88a154ff28fbade0f64da923269cd6d9d8a973b6f18",
+          "size": 5882
+        },
+        "content/batch-05.json": {
+          "sha256": "078a14acc136fa89ab0ca1d3c1d8a28a5c865978e7c7f7899696cf53949622c3",
+          "size": 6057
+        },
+        "content/batch-06.json": {
+          "sha256": "e2757440b54e909be78e323b112bcdc6dd4832ede6fd36accb4811b1ebdccda9",
+          "size": 6133
+        },
+        "content/batch-07.json": {
+          "sha256": "38dc7fada9c267f38d80e373fd5b9c90498fc7f0f3f591e9697f4b079e5b2b2c",
+          "size": 5936
+        },
+        "content/batch-08.json": {
+          "sha256": "253121e46863c824b3a520386f2f98e032d567b393e19e4dd84ce4ee3d792a72",
+          "size": 6369
+        },
+        "content/batch-09.json": {
+          "sha256": "7751c8f0914c4059e657b95aa332c2b318f0405b58ce75f12f6d86c0db5dd7d3",
+          "size": 6179
+        },
+        "content/batch-10.json": {
+          "sha256": "ea062bbcda8951eaca10865d84b78dd366447594db8da183c7d52221857e6232",
+          "size": 6350
+        },
+        "intro.json": {
+          "sha256": "6f8b8d3ef8d69d4cb05fb75f47f57162a25f18ace90992b34b6e01110592c611",
+          "size": 675
+        },
+        "meta.json": {
+          "sha256": "5c5ea4b4664573a2847bc70a1b5396105e148905f8bb3919d16a219276020b82",
+          "size": 185
+        },
+        "out/book.html": {
+          "sha256": "50ac9b2169ebe6b62f05676fb288d942d33b4941e9ae077afb7477b882577bfe",
+          "size": 323250
+        },
+        "out/book.pdf": {
+          "sha256": "8ce9a00ac285865412b90827f0537b614fcd3234f591c1f432bb696282ea89b2",
+          "size": 2243710
+        },
+        "out/plan.html": {
+          "sha256": "a98fb11a17069fdff9fd397765998b41f127164f31603bd088638af3b8ce3c0e",
+          "size": 29183
+        },
+        "plan.json": {
+          "sha256": "2dd99690dd6f80dad6c275d824af10d29558cbb0e9e807acfd61f7054d8d97b4",
+          "size": 25132
+        }
+      },
+      "title": "3rd and 4th Grade Grammar Workbook",
+      "trim": "6x9 (legacy default)"
+    },
+    "5th_and_6th_Grade_Grammar_Workbook": {
+      "content_pages": 80,
+      "files": {
+        "content/batch-01.json": {
+          "sha256": "52af81abe543c4d4ad4a64bd2c13e599482c19834a434b8d2399569d6aecfa02",
+          "size": 6362
+        },
+        "content/batch-02.json": {
+          "sha256": "31c7d57bcb4c3e502e058e25cc8d0ff215e9e2bb24335e5915de231b24322762",
+          "size": 6591
+        },
+        "content/batch-03.json": {
+          "sha256": "80536280d73fffe5c244952bcc0ea604d6781f63dcb2e8050a1f4cdd86716851",
+          "size": 6268
+        },
+        "content/batch-04.json": {
+          "sha256": "40a9772dc826f0bfee81803bd1f19a3833afad4cf5bef22ce45acdd95ca31f57",
+          "size": 7011
+        },
+        "content/batch-05.json": {
+          "sha256": "ffa5431be8f77f0af36eba2ce3650bb989ea3e4905b71dd125ea225cd778fd70",
+          "size": 6837
+        },
+        "content/batch-06.json": {
+          "sha256": "2af7e8e153ffbb024b5bd331150f56342c311b2c3dc2bd1c5c7f6350548c5fc1",
+          "size": 6347
+        },
+        "content/batch-07.json": {
+          "sha256": "c8a5744d9f50ce4ab57a0d863bf0402d189a1021ff24b3a77df23bc030d3abf7",
+          "size": 6921
+        },
+        "content/batch-08.json": {
+          "sha256": "b21f9e7fa34bc4a6196c16a57556f2b200e5bcfd32730451430dbf9527386f5b",
+          "size": 6651
+        },
+        "content/batch-09.json": {
+          "sha256": "01f569f0364ba22ac465361bfc523b33d1bee5cd4015215aa6d3dd56a455f2dd",
+          "size": 6990
+        },
+        "content/batch-10.json": {
+          "sha256": "865b0104521a4ef0ae44c67dac391fa68309e819cbf75c6dd01079c5af45c3f7",
+          "size": 6959
+        },
+        "intro.json": {
+          "sha256": "eb508a9dec1f0c6be3159dc65aaf2ca67e7e2e73054beece6a3912ed020f1fc9",
+          "size": 890
+        },
+        "meta.json": {
+          "sha256": "79ee1dc0e406fe78b29785b137a9678fcd857041c58f238c2913b454f0bd45e4",
+          "size": 203
+        },
+        "out/book.html": {
+          "sha256": "88472460d4b3472cad69dccf5f2a1a2481f087632453fe53196d87e45e90ae57",
+          "size": 339785
+        },
+        "out/book.pdf": {
+          "sha256": "fc6781df32b7e36c44058ad22e0ba09a3610c9718025ed4672913664ec832e37",
+          "size": 3181307
+        },
+        "out/plan.html": {
+          "sha256": "0e18313696e694f3e3701effd540bd5cb4a630903ec59e087297bdb39ecf19da",
+          "size": 28801
+        },
+        "plan.json": {
+          "sha256": "4040adb5c59a0df9cef1643f0ed0733833103577e7582858df4b6fa295afcd1d",
+          "size": 25014
+        }
+      },
+      "title": "5th and 6th Grade Grammar Workbook",
+      "trim": "6x9"
+    },
+    "Coding_Workbook_for_Kids_5-7": {
+      "content_pages": 80,
+      "files": {
+        "blocks.json": {
+          "sha256": "92dba710ef3ca53a0d03a58f724e7fe04a7e5d2cb0d3cf23f672f828e4bd7fbf",
+          "size": 1525
+        },
+        "content/batch-01.json": {
+          "sha256": "efa275331eb0d5fcc62ce74324b8efd2f55dc3b807bbf1c9f44aaff44051cec5",
+          "size": 4232
+        },
+        "content/batch-02.json": {
+          "sha256": "2d8a8c85f88a665b795803d4ff4ab9c3e2cd79a6751f87c0d628a1079e91f3e0",
+          "size": 4003
+        },
+        "content/batch-03.json": {
+          "sha256": "df1297426d489f42609b461abbae78dd6ee043073a853d72b9ed31e695cb40e1",
+          "size": 3952
+        },
+        "content/batch-04.json": {
+          "sha256": "81fe6110a5151734cd1dc5e17ac415e6ec3154b9f4f5f4bebea8318554efbbe2",
+          "size": 4359
+        },
+        "content/batch-05.json": {
+          "sha256": "02d72863e6adefbd3be8ac7a8e0a01c2617bbb959101dab0cbe5ea8204b88995",
+          "size": 4523
+        },
+        "content/batch-06.json": {
+          "sha256": "64882c509a45b7e20013b7a3fb8bb3b765333c16be1ce313eb6fcfb35d41dd31",
+          "size": 3637
+        },
+        "content/batch-07.json": {
+          "sha256": "9125dd1cd5b82d27ca56bec16fd5bf1a602415b65118434a571d095f2de886b6",
+          "size": 4363
+        },
+        "content/batch-08.json": {
+          "sha256": "db6c082a9e9eac7b6d6a8333b27787953d463de048c4b86d3a5d6afeeb8b37b7",
+          "size": 4390
+        },
+        "content/batch-09.json": {
+          "sha256": "b143a7a7740c36b110b9d63cafff2ac01ffbfb7761ed59667b157e579755a58c",
+          "size": 3768
+        },
+        "content/batch-10.json": {
+          "sha256": "03f6d49855e610ec6d20f09b51e702358dc51f8812f82b6721d5a53a7b175b7d",
+          "size": 4327
+        },
+        "intro.json": {
+          "sha256": "e61fed1768293968a6d778601300f0e36e33bb7ccdca92c6d0b7c3b85289bbc3",
+          "size": 599
+        },
+        "meta.json": {
+          "sha256": "8cf886a792ac3d23740c1733e17a2a8c971014d5e9d111e69b716c0dd7d74080",
+          "size": 200
+        },
+        "out/book.html": {
+          "sha256": "61692eee347829cd865a37e679987f8761447ef32b8e4a931a9a9b89c6eabbb1",
+          "size": 426711
+        },
+        "out/book.pdf": {
+          "sha256": "99cbe9424eb21a87359957a8649891b7f4c7a001651cc2ae65b73af7ad64c7e8",
+          "size": 2195817
+        },
+        "out/plan.html": {
+          "sha256": "9dc54e40775e544a270840fe9782d6685c8c3ad8e0aef5f4ba8c75a825c11f50",
+          "size": 26326
+        },
+        "plan.json": {
+          "sha256": "6257ec719df009cf90c7813cce23daf129bc096e1bdc33c99ae3e11e8c787319",
+          "size": 24090
+        }
+      },
+      "title": "Coding Workbook for Kids 5-7",
+      "trim": "8.5x11"
+    },
+    "Estimation_Math_Workbook_for_Grades_3-5": {
+      "content_pages": 80,
+      "files": {
+        "content/batch-01.json": {
+          "sha256": "476c4cd3edc763608f17e6504ccd6d1997a9219280812a10d62fc718ac33aa09",
+          "size": 6956
+        },
+        "content/batch-02.json": {
+          "sha256": "b759d21e13e44518b01af4697d88a4bf13d7e8574deee039e0e591a38079fe20",
+          "size": 6679
+        },
+        "content/batch-03.json": {
+          "sha256": "32ce7ffe9d0c0b4d573c7cfd09c796cd7bf0718e1da087642c87be31cf1723bc",
+          "size": 6739
+        },
+        "content/batch-04.json": {
+          "sha256": "e9889ff6f34ea89170e7732eab893bed8ecd1f219b3c96827a017389142b2e47",
+          "size": 6813
+        },
+        "content/batch-05.json": {
+          "sha256": "3d32f4dd03026e6c8c047934997082f8b9b0aec320241be7aed5f240a35e6bb4",
+          "size": 6647
+        },
+        "content/batch-06.json": {
+          "sha256": "99d3849d5916ceab6f8e3cb5c3c5eea0d28525c2bf12de177542f17e8b83cc73",
+          "size": 6872
+        },
+        "content/batch-07.json": {
+          "sha256": "b52d5c3ab1483c5ff3150b44b0e49b42016d4ac8eb2e6bcb988bfe7d28e8b242",
+          "size": 7297
+        },
+        "content/batch-08.json": {
+          "sha256": "b601eacf852a33ef3201bae1bf2263eb3a9fdffd5898fc3e2c62288a3b59277c",
+          "size": 7462
+        },
+        "content/batch-09.json": {
+          "sha256": "1f52a5c83dd939bed816609ccd69ced054a6cde1aaf0dae12560d201e3d2fb15",
+          "size": 7140
+        },
+        "content/batch-10.json": {
+          "sha256": "df74ad38a1fa30f3613dce534bbc9316881063784a64603c3afb7a001a037510",
+          "size": 6579
+        },
+        "intro.json": {
+          "sha256": "88ef02c3e68278a19a582353ec010e9eb6c853d19b2df5e233b1151375310a7c",
+          "size": 663
+        },
+        "meta.json": {
+          "sha256": "508b6c6594d541f6d4a44785e99dc9b4992f9bfee16b1572417be7c36fcd1cc0",
+          "size": 212
+        },
+        "out/book.html": {
+          "sha256": "02a2545f2509317c8422d2cf85bbc45a51cb6f4d58ca20e0f73195e6f5f2c082",
+          "size": 436025
+        },
+        "out/book.pdf": {
+          "sha256": "6d79fe294c0287ca656da7e2070ef55712578704f77a59a8540be45ebd976c14",
+          "size": 5261119
+        },
+        "out/plan.html": {
+          "sha256": "b8043ff0efee910a8826ba9a36ee7ea2fa549eead133991a78d36880f5268f36",
+          "size": 34422
+        },
+        "plan.json": {
+          "sha256": "39d4fbd80e044b0d8c9f78dade6181a0f1c56d9a8a19da440ac169cffe654363",
+          "size": 29453
+        }
+      },
+      "title": "Estimation Math Workbook for Grades 3-5",
+      "trim": "8.5x11"
+    },
+    "Grammar_Scope_and_Sequence_1-2_Grade": {
+      "content_pages": 80,
+      "files": {
+        "content/batch-01.json": {
+          "sha256": "84afdf7c6e38f2ee054f20dd0eca4de3f16e68fe1726047caffc83a1ddf99dda",
+          "size": 3833
+        },
+        "content/batch-02.json": {
+          "sha256": "cdca87924c188fac252e965f23517fb000304f59693e2933b75ecbe5b1483c98",
+          "size": 3706
+        },
+        "content/batch-03.json": {
+          "sha256": "0a2c7a3521575074ccdc43c1af342f86a0bfdea58de8e9000db36600fcd09008",
+          "size": 3528
+        },
+        "content/batch-04.json": {
+          "sha256": "f9fc542a11676de8d2fd09f8e2445b16a1999e07334fc216067bdc39ad6d9f4f",
+          "size": 3700
+        },
+        "content/batch-05.json": {
+          "sha256": "6fcfd39edfd9bbe6978f8eccaa7090c239e5660c0b96c031ecf49eda7476435a",
+          "size": 3747
+        },
+        "content/batch-06.json": {
+          "sha256": "bdaa25b9153d2671a0192346dfe494d2168c707bf0402e22a7550084a6951bdd",
+          "size": 3826
+        },
+        "content/batch-07.json": {
+          "sha256": "4c73dd761684d02ed05cfd094ea646b69c3acf2754c9d1692d428e0681a35017",
+          "size": 3838
+        },
+        "content/batch-08.json": {
+          "sha256": "4d749bc63bce009bd1f1877bb6d2d1a27c121fd62ce2c5efe0436c83f7cf84d2",
+          "size": 4003
+        },
+        "content/batch-09.json": {
+          "sha256": "09f56f3ef810b8aeec7e50f3f98ac6779b6fbab6a9a116aa00e67015f2abfc33",
+          "size": 3980
+        },
+        "content/batch-10.json": {
+          "sha256": "bfa8fcd45233b27efb30a74b8bda6c01c9f9d363f79f4ee45cd96812d58fecbb",
+          "size": 3906
+        },
+        "intro.json": {
+          "sha256": "8232adc859a7973ba30e61bef2bf2dc88388962ee40bc395c238b10633e248d7",
+          "size": 537
+        },
+        "meta.json": {
+          "sha256": "1d0b60170748802fabd8d4a0f51cd8c2f33d0df081e702fa56fe59a23fe31840",
+          "size": 186
+        },
+        "out/book.html": {
+          "sha256": "a42852082a175e43dd3b05ba46181bf7256bbe487f6b6f31274ec5d1b008bee4",
+          "size": 311074
+        },
+        "out/book.pdf": {
+          "sha256": "140f6d0eb0ae8b8b576c5c4d6026b59e29bcaa01317d9bba0306083dc4fea7d8",
+          "size": 1950847
+        },
+        "out/plan.html": {
+          "sha256": "188ce80f5c5bb2682faa80374a92851ea26d7799aedf493fb20ee5dab3c0520d",
+          "size": 28770
+        },
+        "plan.json": {
+          "sha256": "58860e7efd1a401caff3b6d5842bff9f06d6fc3dae2b0846f30315f6e4c75bc8",
+          "size": 24573
+        }
+      },
+      "title": "Grammar Scope and Sequence 1-2 Grade",
+      "trim": "6x9 (legacy default)"
+    }
+  }
+}

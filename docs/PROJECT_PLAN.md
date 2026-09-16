@@ -1,0 +1,155 @@
+# Workbook Studio project plan
+
+## Goal
+
+Turn the existing `kidsbook` pipeline into a reliable local application that:
+
+- runs without a terminal;
+- supports both automatic LLM API generation and guided ChatGPT copy/paste;
+- exposes every stage independently with resumable progress and plain-language errors;
+- preserves existing books and the legacy renderer;
+- makes future categories, styles, and blocks isolated, versioned additions.
+
+## Non-negotiable invariants
+
+1. Existing files under `book/` are user artifacts. Development and tests never
+   rebuild or overwrite them in place.
+2. A workspace is always addressed by its exact path. The application never
+   guesses from the most recently modified directory.
+3. Manual and API generation feed the same validation and persistence service.
+4. JSON is accepted only after schema, alignment, and semantic lint checks pass.
+5. Accepted stages are saved atomically and can be resumed without regenerating
+   completed work.
+6. Workspaces with no engine version remain on the unchanged legacy engine.
+7. Renderer changes require both deterministic HTML checks and rasterized PDF
+   comparisons. PDF byte hashes alone are not a visual test.
+8. New architecture surrounds the legacy implementation with adapters before
+   any legacy code is moved or rewritten.
+
+## Audit baseline
+
+- The current machine passes all 31 existing tests.
+- Six complete 80-page workspaces are present under `book/`.
+- The manual workflow already emits self-contained prompts and accepts JSON
+  responses; the GUI can reuse this contract directly.
+- The automatic workflow is Anthropic-specific, non-resumable, and does not run
+  the complete semantic content gate before building.
+- There is one global visual system and no category/style registry.
+- Adding a block currently spans renderer, schema, catalogue, profiles, budget,
+  semantic logic, CSS, mock data, and tests.
+- Stored published outputs do not exactly reproduce with the current renderer.
+  Therefore stored artifacts and current-engine behavior are separate baselines.
+
+## Milestones
+
+### M0 — Safety baseline
+
+Status: in progress
+
+- [x] Initialize local Git history and commit the received source tree.
+- [x] Run the existing environment check and test suite.
+- [x] Record an immutable manifest for existing book inputs and outputs.
+- [x] Add a test that reports missing or changed legacy artifacts.
+- [ ] Add a fixed-seed current-engine fixture for both trim sizes.
+- [ ] Record fitted HTML hashes and selected raster-page fingerprints.
+- [ ] Pin the dependency set used to establish the current-engine baseline.
+- [ ] Document the known legacy preflight findings without modifying old PDFs.
+
+Exit gate: the received source is recoverable, stored book artifacts are
+integrity-verifiable, and a future renderer change cannot silently alter either
+recorded baseline. Publishing files such as covers remain outside this renderer
+baseline.
+
+### M1 — Stable application service
+
+- Introduce a UI-independent service around `Workspace`.
+- Define typed project/stage/status/error/result objects.
+- Use exact workspace paths and Windows-safe, collision-safe project IDs.
+- Add atomic JSON writes and a small append-only event journal.
+- Expose block selection, planning, intro, each content batch, validation,
+  rendering, export, answers, and preflight as separate operations.
+- Enforce plan and content checks before every build.
+- Add structured progress events and friendly error translation.
+- Add lifecycle, validation, resume, and overwrite-protection tests.
+
+Exit gate: the entire pipeline can be driven safely through Python calls without
+CLI parsing, and no renderer output changes.
+
+### M2 — Guided manual-generation UI
+
+- Add a local-only FastAPI application bound to `127.0.0.1`.
+- Add the new-book form using fields provided by the selected category.
+- Add the stage timeline and exact progress/status display.
+- Show each generated prompt with Copy, Save, and Open ChatGPT actions.
+- Accept pasted text or uploaded JSON, extract the JSON, validate it, and save it
+  only after all checks pass.
+- Generate correction prompts from validation errors.
+- Support per-batch progress, retry, and resume.
+- Add HTML/PDF preview and Open Output Folder actions.
+- Provide a `pythonw` launcher and Windows desktop shortcut/install step.
+
+Exit gate: a complete book can be produced through copy/paste without touching a
+terminal or editing JSON files manually.
+
+### M3 — Automatic API generation
+
+- Define a provider-neutral generation adapter.
+- Keep manual copy/paste as an equal adapter, not a fallback.
+- Adapt the current Anthropic client first; add other providers separately.
+- Store API secrets in Windows credential storage, never project files.
+- Persist each accepted response immediately.
+- Support retrying only the failed stage or batch.
+- Add cancellation, timeouts, usage reporting, and friendly network errors.
+- Prove API/manual parity at the validator and persistence boundary.
+
+Exit gate: automatic generation is resumable and produces the same accepted
+workspace format as manual mode.
+
+### M4 — Daily-use reliability
+
+- Add recent projects, duplicate project, presets, search, and filters.
+- Add safe output versioning instead of silent overwrite.
+- Add environment diagnostics and an exportable diagnostic report.
+- Package and test one-click launch on Windows.
+- Add end-to-end tests for new, interrupted, resumed, failed, and completed runs.
+
+Exit gate: routine book production no longer requires development tools.
+
+### M5 — Versioned extension architecture
+
+- Register the existing implementation unchanged as `legacy-workbook@1`.
+- Register the current appearance unchanged as
+  `legacy-monochrome-comic-neue@1`.
+- Resolve old workspaces with no version fields to those legacy versions.
+- Add versioned category definitions for form fields, prompts, supported ages,
+  trims, styles, blocks, defaults, and selection rules.
+- Add versioned style definitions for CSS, typography, assets, palette, and front
+  matter.
+- Aggregate new block metadata, schema, renderer, budget, validation, answer,
+  CSS, mock data, and tests into one definition package.
+- Add registry consistency tests across all required block capabilities.
+
+Exit gate: a new definition cannot change legacy resolution or output, and a new
+category/style/block is discovered without editing unrelated registries.
+
+### M6 — Optional extension editor
+
+- List and validate installed definitions in the UI.
+- Clone a category or style as a new version.
+- Edit declarative fields, prompts, compatibility, colors, and typography.
+- Generate a sample book and run compatibility/regression checks.
+- Keep custom Python renderers as code-reviewed plugins rather than executing
+  unrestricted code authored through a form.
+
+Exit gate: common extensions are manageable through the interface while custom
+rendering remains explicit and testable.
+
+## Working method
+
+- Implement one milestone slice at a time.
+- Keep each commit focused and leave the test suite green.
+- Do not mix UI work with renderer refactors.
+- Update this file after each completed slice so a new session can resume from
+  disk without relying on chat history.
+- Stop and request a product decision only when it changes stored compatibility,
+  user-visible workflow, or data handling.
