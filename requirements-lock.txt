@@ -17,6 +17,5 @@ referencing==0.37.0
 rpds-py==2026.6.3
 typing_extensions==4.13.2
 
-# The existing Anthropic API adapter is optional and is not installed in the
-# captured baseline environment. Provider dependencies will be isolated and
-# pinned when the resumable API-adapter milestone is implemented.
+# The Studio-only Anthropic and credential dependencies are isolated in
+# requirements-ui.txt so this renderer-baseline environment stays unchanged.

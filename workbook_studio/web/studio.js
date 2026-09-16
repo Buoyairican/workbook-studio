@@ -1,4 +1,8 @@
-const state = { token: '', projects: [], current: null, openStage: null, batch: 1, job: null };
+const state = {
+  token: '', projects: [], current: null, openStage: null, batch: 1, job: null,
+  generationJob: null, generationPolling: false, generationProgress: null,
+  generationNotice: '', keyConfigured: null, keyStatusError: ''
+};
 const draftKey = (name, batch=state.batch) => `studio-draft-${state.current?.id}-${name}-${name === 'content' ? batch : 0}`;
 const $ = (selector) => document.querySelector(selector);
 const safe = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -60,6 +64,30 @@ function stateLabel(stage) {
   return 'Waiting';
 }
 
+function automaticPanel(project) {
+  if (!project.managed || project.generation_mode !== 'api') return '';
+  const running = !!state.generationJob && state.generationJob.projectId === project.id;
+  const keyMessage = state.keyStatusError || (state.keyConfigured === null ? 'Checking API key…' :
+    state.keyConfigured ? 'API key saved on this PC' : 'Add an API key to start automatic generation');
+  const progress = state.generationProgress;
+  const complete = progress && Number.isFinite(progress.completed) ? progress.completed : null;
+  const total = progress && Number.isFinite(progress.total) ? progress.total : null;
+  const fraction = complete !== null && total > 0 ? Math.max(3, Math.min(100, Math.round(100 * complete / total))) : 8;
+  const count = complete !== null && total > 0 ? `${complete} of ${total} steps` : '';
+  const usage = progress?.usage;
+  const inputTokens = Number.isFinite(usage?.input_tokens) ? usage.input_tokens : null;
+  const outputTokens = Number.isFinite(usage?.output_tokens) ? usage.output_tokens : null;
+  const usageText = inputTokens !== null || outputTokens !== null ?
+    `API usage: ${inputTokens ?? 0} input tokens · ${outputTokens ?? 0} output tokens` : '';
+  return `<section class="automatic-card card" aria-label="Automatic generation">
+    <div class="automatic-heading"><div><span class="eyebrow">AUTOMATIC GENERATION</span><h2>Generate this book with the API</h2><p>Studio saves each checked answer as it goes. If you stop, you can resume from the next unfinished step—or use the manual prompts below.</p></div><span class="key-badge ${state.keyConfigured ? 'ready' : ''}">${safe(keyMessage)}</span></div>
+    <div class="button-row"><button class="button button-primary" id="start-automatic" type="button" ${running || state.job || !state.keyConfigured ? 'disabled' : ''}>${project.latest_pdf ? 'Resume any unfinished steps' : 'Start or resume whole book'}</button><button class="button" id="configure-api-key" type="button">${state.keyConfigured ? 'Change API key' : 'Set up API key'}</button>${running ? '<button class="button" id="cancel-automatic" type="button">Stop after current request</button>' : ''}</div>
+    <p class="credential-note">Your key stays in Windows Credential Manager, not in book files. API requests may incur provider charges.</p>
+    <div id="api-progress" class="${running ? '' : 'hidden'}" role="status"><div class="progress-track"><div class="progress-fill" id="api-progress-fill" style="width:${fraction}%"></div></div><p id="api-progress-message">${safe(progress?.message || 'Preparing automatic generation…')}</p><small id="api-progress-count">${safe(count)}</small>${usageText ? `<small id="api-usage">${safe(usageText)}</small>` : ''}</div>
+    <div id="api-notice" class="notice notice-error ${state.generationNotice ? '' : 'hidden'}" role="alert">${safe(state.generationNotice)}</div>
+  </section>`;
+}
+
 function renderProject() {
   const project = state.current;
   if (!project) { welcome(); return; }
@@ -69,13 +97,16 @@ function renderProject() {
   const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified, versioned copy is saved on this PC. A new build never replaces an older one.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
   $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions"><button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
     <div class="summary-grid"><div class="summary-item"><span>Author</span><strong>${safe(project.author || '—')}</strong></div><div class="summary-item"><span>Generation</span><strong>${project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book'}</strong></div><div class="summary-item"><span>Stages done</span><strong>${completed} of ${stages.length}</strong></div><div class="summary-item"><span>Content batches</span><strong>${content?.completed || 0} of ${content?.total || 0}</strong></div></div>
-    ${pdf}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
+    ${pdf}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
     <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>`;
   $('#refresh-project').addEventListener('click', () => openProject(project.id));
   $('#open-output-folder')?.addEventListener('click', async () => {
     try { await api(`/api/projects/${encodeURIComponent(project.id)}/open-folder`, {method:'POST'}); toast('Output folder opened.'); }
     catch (error) { toast(error.message); }
   });
+  $('#start-automatic')?.addEventListener('click', () => startGeneration('all'));
+  $('#configure-api-key')?.addEventListener('click', showKeyForm);
+  $('#cancel-automatic')?.addEventListener('click', cancelGeneration);
   document.querySelectorAll('.stage-head[data-stage]').forEach((button) => button.addEventListener('click', () => toggleStage(button.dataset.stage)));
   if (state.openStage) hydrateStage(state.openStage);
   renderSidebar();
@@ -94,22 +125,27 @@ function stageCard(stage, index, managed) {
 function answerBody(stage) {
   const selectedDone = stage.stage === 'content' && (state.current.completed_batches || []).includes(state.batch);
   const canAnswer = stage.state !== 'complete' && stage.state !== 'error' && !selectedDone;
+  const apiMode = state.current.generation_mode === 'api';
+  const generationRunning = !!state.generationJob && state.generationJob.projectId === state.current.id;
+  const canGenerate = apiMode && stage.state === 'ready' && !generationRunning;
+  const generateLabel = stage.stage === 'content' ? 'Generate remaining batches' : `Generate ${stage.stage} with API`;
   const batchTabs = stage.stage === 'content' ? `<div class="batch-tabs" id="batch-tabs">${Array.from({length:stage.total},(_,i) => {
     const done = (state.current.completed_batches || []).includes(i+1);
     return `<button class="batch-tab ${state.batch === i+1 ? 'active' : ''} ${done ? 'complete' : ''}" data-batch="${i+1}" type="button">${done ? '✓ ' : ''}Batch ${i+1}</button>`;
   }).join('')}</div>` : '';
-  return `<div class="instruction"><strong>How this step works</strong>1. Copy the prompt and give it to ChatGPT in your browser.<br>2. Ask for JSON only. Copy the full JSON answer back here.<br>3. Studio checks it and saves it. If anything needs fixing, you will see exactly what to change.</div>
+  return `${apiMode ? `<div class="api-stage-action"><div><strong>Automatic option</strong><p>Use your API key for this step, or continue with ChatGPT and paste the answer yourself.</p></div><button class="button button-primary button-small" data-generate="${stage.stage}" type="button" ${canGenerate && state.keyConfigured ? '' : 'disabled'}>${generateLabel}</button></div>` : ''}
+    <div class="instruction"><strong>Manual copy-and-paste option</strong>1. Copy the prompt and give it to ChatGPT in your browser.<br>2. Ask for JSON only. Copy the full JSON answer back here.<br>3. Studio checks it and saves it. If anything needs fixing, you will see exactly what to change.</div>
     ${batchTabs}<label class="editor-label" for="prompt-${stage.stage}">Prompt to give ChatGPT</label><textarea class="prompt-box" id="prompt-${stage.stage}" readonly placeholder="Loading your prompt…"></textarea>
     <div class="button-row"><button class="button button-small" data-copy="${stage.stage}" type="button">Copy prompt</button><button class="button button-small" data-save-prompt="${stage.stage}" type="button">Save prompt</button><a class="button button-small button-link" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT ↗</a></div>
-    ${canAnswer ? `<label class="editor-label" for="answer-${stage.stage}">Paste ChatGPT’s JSON answer</label><textarea class="answer-box" id="answer-${stage.stage}" spellcheck="false" placeholder="Paste the JSON answer here (a single JSON code block is fine)…"></textarea><div class="button-row"><button class="button button-primary button-small" data-save="${stage.stage}" type="button">Check & save answer</button><label class="button button-small" for="file-${stage.stage}">Load a JSON file</label><input id="file-${stage.stage}" data-file="${stage.stage}" type="file" accept=".json,.txt,application/json" class="hidden"></div>` : `<p class="muted">${selectedDone ? `Batch ${state.batch} is saved and protected from accidental changes.` : 'This answer has been accepted and is protected from accidental changes.'}</p>`}
+    ${canAnswer ? `<label class="editor-label" for="answer-${stage.stage}">Paste ChatGPT’s JSON answer</label><textarea class="answer-box" id="answer-${stage.stage}" spellcheck="false" placeholder="Paste the JSON answer here (a single JSON code block is fine)…"></textarea><div class="button-row"><button class="button button-primary button-small" data-save="${stage.stage}" type="button" ${generationRunning ? 'disabled' : ''}>Check & save answer</button><label class="button button-small" for="file-${stage.stage}">Load a JSON file</label><input id="file-${stage.stage}" data-file="${stage.stage}" type="file" accept=".json,.txt,application/json" class="hidden"></div>${generationRunning ? '<p class="muted">Saving manual answers is paused while automatic generation is running.</p>' : ''}` : `<p class="muted">${selectedDone ? `Batch ${state.batch} is saved and protected from accidental changes.` : 'This answer has been accepted and is protected from accidental changes.'}</p>`}
     <div class="notice notice-error hidden" id="error-${stage.stage}" role="alert"></div>`;
 }
 
 function buildBody(stage) {
-  const running = !!state.job;
+  const running = !!state.job || (!!state.generationJob && state.generationJob.projectId === state.current.id);
   return `<div class="instruction"><strong>Final quality check</strong>Studio rechecks all JSON, fits the layout, exports a PDF, and checks the page count, trim, fonts, and print margins. It keeps previous PDFs safe.</div>
     <button class="button button-primary" id="start-build" type="button" ${running || stage.state === 'locked' ? 'disabled' : ''}>${running ? 'Building…' : projectPdfLabel()}</button>
-    <div id="build-progress" class="${running ? '' : 'hidden'}"><div class="progress-track"><div class="progress-fill" id="progress-fill" style="width:8%"></div></div><p id="progress-message">Preparing the build…</p></div>
+    <div id="build-progress" class="${state.job ? '' : 'hidden'}"><div class="progress-track"><div class="progress-fill" id="progress-fill" style="width:8%"></div></div><p id="progress-message">Preparing the build…</p></div>
     <div class="notice notice-error hidden" id="error-build" role="alert"></div>`;
 }
 function projectPdfLabel(){ return state.current?.latest_pdf ? 'Make a new PDF version' : 'Make print-ready PDF'; }
@@ -125,7 +161,9 @@ async function hydrateStage(name) {
   const promptElement = $('#prompt-' + name);
   const stage = project.stages.find((item) => item.stage === name);
   if (!stage || !$('#body-' + name)) return;
-  if (name === 'build') { $('#start-build')?.addEventListener('click', startBuild); if (state.job) pollJob(state.job); return; }
+  if (name === 'build') { $('#start-build')?.addEventListener('click', () => {
+    if (project.generation_mode === 'api') startGeneration('build'); else startBuild();
+  }); if (state.job) pollJob(state.job); return; }
   if (name === 'content') {
     document.querySelectorAll('[data-batch]').forEach((button) => button.addEventListener('click', () => {
       state.batch = Number(button.dataset.batch); renderProject();
@@ -139,6 +177,7 @@ async function hydrateStage(name) {
     });
   }
   document.querySelector(`[data-copy="${name}"]`)?.addEventListener('click', () => copyPrompt(name));
+  document.querySelector(`[data-generate="${name}"]`)?.addEventListener('click', () => startGeneration(name));
   document.querySelector(`[data-save-prompt="${name}"]`)?.addEventListener('click', () => savePrompt(name));
   document.querySelector(`[data-save="${name}"]`)?.addEventListener('click', () => saveAnswer(name));
   document.querySelector(`[data-file="${name}"]`)?.addEventListener('change', async (event) => {
@@ -187,6 +226,7 @@ function showError(name, message) {
 }
 
 async function saveAnswer(name) {
+  if (state.generationJob?.projectId === state.current?.id) return;
   const project = state.current;
   const selectedBatch = state.batch;
   const textarea = $('#answer-' + name);
@@ -207,6 +247,135 @@ async function saveAnswer(name) {
     showError(name, error.message);
     if (error.code === 'saved_followup_failed') { await refreshProjects(project.id); renderProject(); }
     else { button.disabled = false; button.textContent = 'Check & save answer'; }
+  }
+}
+
+async function loadKeyStatus() {
+  try {
+    const result = await api('/api/settings/anthropic-key');
+    state.keyConfigured = !!result.configured;
+    state.keyStatusError = '';
+  } catch (error) {
+    state.keyConfigured = false;
+    state.keyStatusError = 'Could not check the API key. Reload Studio and try again.';
+  }
+  if (state.current?.generation_mode === 'api') renderProject();
+}
+
+function showKeyForm() {
+  $('#key-error').classList.add('hidden');
+  $('#key-form').reset();
+  $('#key-dialog').showModal();
+  $('#anthropic-key').focus();
+}
+
+function closeKeyForm() {
+  $('#key-form').reset();
+  $('#key-error').classList.add('hidden');
+  $('#key-dialog').close();
+}
+
+function generationErrorText(job) {
+  const details = Array.isArray(job.error?.details) ? job.error.details : [];
+  return [job.error?.message || job.message || 'Automatic generation stopped.', ...details].filter(Boolean).join('\n');
+}
+
+function renderGenerationProgress(job) {
+  const area = $('#api-progress'); if (!area) return;
+  area.classList.remove('hidden');
+  const message = $('#api-progress-message'); if (message) message.textContent = job.message || 'Working on your book…';
+  const count = $('#api-progress-count');
+  const completed = Number.isFinite(job.completed) ? job.completed : 0;
+  const total = Number.isFinite(job.total) ? job.total : 0;
+  if (count) count.textContent = total > 0 ? `${completed} of ${total} steps` : '';
+  const bar = $('#api-progress-fill');
+  if (bar) bar.style.width = `${total > 0 ? Math.max(3, Math.min(100, Math.round(100 * completed / total))) : 8}%`;
+  const usage = $('#api-usage');
+  const inputTokens = Number.isFinite(job.usage?.input_tokens) ? job.usage.input_tokens : null;
+  const outputTokens = Number.isFinite(job.usage?.output_tokens) ? job.usage.output_tokens : null;
+  if (inputTokens !== null || outputTokens !== null) {
+    const label = `API usage: ${inputTokens ?? 0} input tokens · ${outputTokens ?? 0} output tokens`;
+    if (usage) usage.textContent = label;
+    else { const item = document.createElement('small'); item.id = 'api-usage'; item.textContent = label; area.append(item); }
+  }
+}
+
+async function startGeneration(stage) {
+  const project = state.current;
+  if (!project || !project.managed || project.generation_mode !== 'api' || state.generationJob) return;
+  if (stage !== 'build' && !state.keyConfigured) { showKeyForm(); return; }
+  const button = stage === 'all' ? $('#start-automatic') :
+    stage === 'build' ? $('#start-build') : document.querySelector(`[data-generate="${stage}"]`);
+  if (button) button.disabled = true;
+  state.generationNotice = '';
+  try {
+    const result = await api(`/api/projects/${encodeURIComponent(project.id)}/generate`, {
+      method:'POST', body:JSON.stringify({stage})
+    });
+    state.generationJob = {id: result.job_id, projectId: project.id};
+    state.generationProgress = {message:'Waiting to start…', completed:0, total:0};
+    sessionStorage.setItem('studio-generation-job-' + project.id, result.job_id);
+    renderProject();
+    pollGenerationJob(result.job_id);
+  } catch (error) {
+    state.generationNotice = error.message;
+    renderProject();
+  }
+}
+
+async function cancelGeneration() {
+  const active = state.generationJob;
+  if (!active) return;
+  const button = $('#cancel-automatic');
+  if (button) { button.disabled = true; button.textContent = 'Stop requested…'; }
+  try {
+    await api(`/api/jobs/${encodeURIComponent(active.id)}/cancel`, {method:'POST'});
+    const message = $('#api-progress-message');
+    if (message) message.textContent = 'Stopping after the current API request. Saved steps will remain available.';
+  } catch (error) {
+    if (button) { button.disabled = false; button.textContent = 'Stop after current request'; }
+    state.generationNotice = error.message;
+    const notice = $('#api-notice');
+    if (notice) { notice.textContent = error.message; notice.classList.remove('hidden'); }
+  }
+}
+
+async function pollGenerationJob(jobId) {
+  if (!state.generationJob || state.generationJob.id !== jobId ||
+      state.current?.id !== state.generationJob.projectId || state.generationPolling) return;
+  state.generationPolling = true;
+  let keepPolling = false;
+  try {
+    const job = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+    if (job.project_id !== state.current?.id || state.generationJob?.id !== jobId) return;
+    state.generationProgress = job;
+    renderGenerationProgress(job);
+    if (['complete', 'error', 'cancelled', 'canceled'].includes(job.state)) {
+      const projectId = job.project_id;
+      state.generationJob = null;
+      sessionStorage.removeItem('studio-generation-job-' + projectId);
+      if (job.state === 'complete') { state.generationNotice = ''; toast('Automatic run finished. Your saved work is ready.'); }
+      else if (job.state === 'error') state.generationNotice = generationErrorText(job);
+      else state.generationNotice = 'Automatic generation stopped. Your accepted steps are saved; you can resume when ready.';
+      await refreshProjects(projectId);
+      if (state.current?.id === projectId) renderProject();
+    } else keepPolling = true;
+  } catch (error) {
+    if (error.status === 404) {
+      const projectId = state.generationJob?.projectId;
+      state.generationJob = null;
+      if (projectId) sessionStorage.removeItem('studio-generation-job-' + projectId);
+      state.generationNotice = 'The previous automatic run was interrupted when Studio closed. Accepted steps are safe; start again to resume.';
+      if (state.current?.id === projectId) renderProject();
+    } else {
+      state.generationNotice = error.message;
+      const notice = $('#api-notice');
+      if (notice) { notice.textContent = error.message; notice.classList.remove('hidden'); }
+      keepPolling = true;
+    }
+  } finally {
+    state.generationPolling = false;
+    if (keepPolling && state.generationJob?.id === jobId) setTimeout(() => pollGenerationJob(jobId), 1000);
   }
 }
 
@@ -255,24 +424,55 @@ async function openProject(id) {
   try {
     state.current = await api(`/api/projects/${encodeURIComponent(id)}`);
     state.openStage = null;
+    state.generationNotice = '';
+    state.generationProgress = null;
     const content = state.current.stages.find((stage) => stage.stage === 'content');
     state.batch = Array.from({length:content?.total || 0},(_,i)=>i+1).find(
       (number) => !(state.current.completed_batches || []).includes(number)
     ) || 1;
     const saved = sessionStorage.getItem('studio-job-' + id); state.job = saved || null;
+    const generationSaved = sessionStorage.getItem('studio-generation-job-' + id);
+    state.generationJob = generationSaved ? {id:generationSaved, projectId:id} : null;
     renderProject();
+    if (state.current.generation_mode === 'api') await loadKeyStatus();
+    if (state.generationJob?.projectId === id) pollGenerationJob(state.generationJob.id);
   } catch (error) { toast(error.message); }
 }
 function showForm() { $('#form-error').classList.add('hidden'); $('#new-dialog').showModal(); }
 
 $('#new-book').addEventListener('click', showForm);
 $('#quit-studio').addEventListener('click', async () => {
+  if (state.generationJob && !confirm('An automatic run is still active. Quit Studio now? Accepted steps are saved, but the current request may be interrupted.')) return;
   try { await api('/api/quit', {method:'POST'}); } catch {}
   $('#main').innerHTML = '<div class="welcome card"><h1>Studio is closed.</h1><p class="lead">Your accepted answers and PDFs are saved on this PC. Use the launcher whenever you want to continue.</p></div>';
   toast('Workbook Studio closed.');
 });
 $('#close-dialog').addEventListener('click', () => $('#new-dialog').close());
 $('#cancel-dialog').addEventListener('click', () => $('#new-dialog').close());
+$('#close-key-dialog').addEventListener('click', closeKeyForm);
+$('#cancel-key-dialog').addEventListener('click', closeKeyForm);
+$('#key-dialog').addEventListener('close', () => $('#key-form').reset());
+$('#key-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (!form.reportValidity()) return;
+  const key = form.elements.namedItem('key').value.trim();
+  const button = form.querySelector('[type="submit"]'); button.disabled = true;
+  try {
+    await api('/api/settings/anthropic-key', {method:'POST', body:JSON.stringify({key})});
+    state.keyConfigured = true; state.keyStatusError = '';
+    closeKeyForm();
+    toast('API key saved securely on this PC.');
+    if (state.current?.generation_mode === 'api') renderProject();
+  } catch (error) {
+    const box = $('#key-error'); box.textContent = error.message; box.classList.remove('hidden');
+  } finally { button.disabled = false; }
+});
+$('#generation-mode').addEventListener('change', (event) => {
+  $('#generation-help').textContent = event.target.value === 'api' ?
+    'Uses your own Anthropic API key. You can still copy and paste answers manually. API use may incur charges.' :
+    'No API key is needed for copy & paste.';
+});
 $('#book-form').elements.namedItem('year').value = new Date().getFullYear();
 $('#book-form').addEventListener('submit', async (event) => {
   event.preventDefault(); const form = event.currentTarget;
@@ -283,8 +483,9 @@ $('#book-form').addEventListener('submit', async (event) => {
   try {
     const project = await api('/api/projects', {method:'POST', body:JSON.stringify(values)});
     $('#new-dialog').close(); form.reset(); form.elements.namedItem('year').value = new Date().getFullYear();
+    $('#generation-help').textContent = 'No API key is needed for copy & paste.';
     await refreshProjects(project.id); await openProject(project.id);
-    toast('Workbook created. Start with a prompt when you are ready.');
+    toast(project.generation_mode === 'api' ? 'Workbook created. Set up your API key to start, or use the manual prompts.' : 'Workbook created. Start with a prompt when you are ready.');
   } catch (error) { const box = $('#form-error'); box.textContent = error.message; box.classList.remove('hidden'); }
   finally { submit.disabled = false; }
 });

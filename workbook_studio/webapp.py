@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .models import BookSpec, ProjectSnapshot, StudioError
+from .generation import AnthropicProvider, WindowsCredentialStore, run_generation
 from .service import WorkbookService
 
 
@@ -39,18 +40,24 @@ def _snapshot_data(project: ProjectSnapshot) -> dict:
     }
 
 
-def create_app(projects_root: Path) -> FastAPI:
+def create_app(projects_root: Path, *, provider_factory=None, credential_store=None) -> FastAPI:
     service = WorkbookService(projects_root)
+    credential_store = credential_store or WindowsCredentialStore()
+    provider_factory = provider_factory or AnthropicProvider
     token = secrets.token_urlsafe(32)
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workbook-build")
     jobs: dict[str, dict] = {}
+    cancellations: dict[str, threading.Event] = {}
     job_lock = threading.Lock()
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
             yield
         finally:
-            executor.shutdown(wait=False, cancel_futures=False)
+            with job_lock:
+                for stop in cancellations.values():
+                    stop.set()
+            executor.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=lifespan)
@@ -100,6 +107,28 @@ def create_app(projects_root: Path) -> FastAPI:
     def projects():
         return {"projects": [_snapshot_data(project)
                              for project in service.list_projects()]}
+
+    @app.get("/api/settings/anthropic-key")
+    def key_status():
+        return JSONResponse(
+            {"configured": bool(credential_store.get())},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/settings/anthropic-key")
+    async def set_key(request: Request):
+        if len(await request.body()) > 8192:
+            raise StudioError("invalid_api_key", "The API key is too long.")
+        try:
+            body = await request.json()
+        except ValueError:
+            raise StudioError("invalid_api_key", "Enter a valid API key.") from None
+        if not isinstance(body, dict):
+            raise StudioError("invalid_api_key", "Enter a valid API key.")
+        credential_store.set(body.get("key"))
+        return JSONResponse(
+            {"configured": True}, headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/api/projects")
     async def create_project(request: Request):
@@ -155,7 +184,8 @@ def create_app(projects_root: Path) -> FastAPI:
             jobs[job_id] = {
                 "project_id": project_id, "state": "queued",
                 "step": "queued", "message": "Waiting to build your workbook.",
-                "error": None, "warnings": [],
+                "error": None, "warnings": [], "completed": 0, "total": 1,
+                "usage": {"input_tokens": 0, "output_tokens": 0},
             }
 
         def progress(step: str, message: str) -> None:
@@ -180,17 +210,110 @@ def create_app(projects_root: Path) -> FastAPI:
                         state="error", message="The build stopped unexpectedly.",
                         error={"code": "unexpected_error",
                                "message": "The build stopped unexpectedly.",
-                               "details": [str(exc)], "stage": "build"},
+                               "details": [], "stage": "build"},
                     )
 
         executor.submit(work)
         return {"job_id": job_id}
 
+    @app.post("/api/projects/{project_id}/generate")
+    async def start_generation(project_id: str, request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            raise StudioError("unsupported_stage", "Choose a valid generation step.") from None
+        selected = body.get("stage") if isinstance(body, dict) else None
+        if selected not in ("all", "blocks", "plan", "intro", "content", "build"):
+            raise StudioError("unsupported_stage", "Choose a valid generation step.")
+        snapshot = service.snapshot(project_id)
+        if not snapshot.managed or snapshot.generation_mode.value != "api":
+            raise StudioError(
+                "api_mode_required", "This book was set up for manual ChatGPT mode."
+            )
+        if selected != "build" and not credential_store.get():
+            raise StudioError(
+                "api_key_required", "Save an API key in API settings before generating."
+            )
+        with job_lock:
+            for job_id, job in jobs.items():
+                if job["project_id"] == project_id and job["state"] in (
+                    "queued", "running",
+                ):
+                    return {"job_id": job_id}
+            job_id = uuid.uuid4().hex
+            stop = threading.Event()
+            cancellations[job_id] = stop
+            jobs[job_id] = {
+                "project_id": project_id, "state": "queued",
+                "step": "queued", "message": "Waiting to generate your book.",
+                "error": None, "warnings": [], "completed": 0, "total": 0,
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+            }
+
+        def progress(step: str, message: str, completed: int, total: int,
+                     input_tokens: int, output_tokens: int) -> None:
+            with job_lock:
+                jobs[job_id].update(
+                    state="running", step=step, message=message,
+                    completed=completed, total=total,
+                    usage={"input_tokens": input_tokens,
+                           "output_tokens": output_tokens},
+                )
+
+        def work() -> None:
+            try:
+                provider = None
+                if selected != "build":
+                    key = credential_store.get()
+                    if not key:
+                        raise StudioError("api_key_required", "The saved API key is missing.")
+                    provider = provider_factory(key)
+                run_generation(
+                    service, project_id, selected, provider,
+                    cancel=stop, progress=progress,
+                )
+                with job_lock:
+                    jobs[job_id].update(
+                        state="complete", step="complete",
+                        message="Selected work is complete. Your answers are saved.",
+                    )
+            except StudioError as exc:
+                with job_lock:
+                    jobs[job_id].update(
+                        state="cancelled" if exc.code == "generation_cancelled" else "error",
+                        error=exc.as_dict(), message=exc.message,
+                    )
+            except Exception:
+                with job_lock:
+                    jobs[job_id].update(
+                        state="error", message="Generation stopped unexpectedly.",
+                        error={"code": "unexpected_error",
+                               "message": "Generation stopped unexpectedly.",
+                               "details": [], "stage": None},
+                    )
+            finally:
+                with job_lock:
+                    cancellations.pop(job_id, None)
+
+        executor.submit(work)
+        return {"job_id": job_id}
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str):
+        with job_lock:
+            if job_id not in jobs:
+                raise HTTPException(status_code=404, detail="Job not found.")
+            stop = cancellations.get(job_id)
+            if stop and jobs[job_id]["state"] in ("queued", "running"):
+                stop.set()
+                jobs[job_id]["message"] = "Stopping after the current step…"
+        return {"message": "Stop requested. Accepted work remains saved."}
+
     @app.get("/api/jobs/{job_id}")
     def job_status(job_id: str):
         with job_lock:
             if job_id not in jobs:
-                raise HTTPException(status_code=404, detail="Build job not found.")
+                raise HTTPException(status_code=404, detail="Job not found.")
             return dict(jobs[job_id])
 
     @app.get("/api/projects/{project_id}/pdf")

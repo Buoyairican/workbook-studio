@@ -17,16 +17,17 @@ from kidsbook import mock
 from kidsbook.workspace import Workspace
 from workbook_studio import BookSpec, Stage, StudioError, WorkbookService
 from workbook_studio.webapp import create_app
+from workbook_studio.generation import ProviderReply
 
 
 @contextmanager
-def running_app(root):
+def running_app(root, **app_options):
     listening = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listening.bind(("127.0.0.1", 0))
     listening.listen(16)
     port = listening.getsockname()[1]
     server = uvicorn.Server(uvicorn.Config(
-        create_app(root), host="127.0.0.1", port=port,
+        create_app(root, **app_options), host="127.0.0.1", port=port,
         log_level="error", access_log=False,
     ))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [listening]}, daemon=True)
@@ -332,3 +333,71 @@ def test_interrupted_job_and_failed_job_allow_retry(tmp_path, monkeypatch):
             assert page.locator('#start-build').is_enabled()
         finally:
             browser.close()
+
+
+def test_api_key_and_generation_use_secured_local_routes(tmp_path):
+    root = tmp_path / "books"
+    secret = "sk-test-not-a-real-key"
+
+    class MemoryCredentials:
+        key = None
+
+        def get(self):
+            return self.key
+
+        def set(self, key):
+            self.key = key
+
+    class PlanProvider:
+        def __init__(self, key):
+            assert key == secret
+
+        def generate(self, prompt, *, model, max_tokens, temperature):
+            plan = mock.make_plan(
+                "number sense", "7-9", 16, seed=37,
+                blocks=Workspace(root / "API_Book").selection(),
+            )
+            return ProviderReply(json.dumps(plan), 11, 22)
+
+    with running_app(
+        root, credential_store=MemoryCredentials(), provider_factory=PlanProvider,
+    ) as base:
+        token = request(base, "/api/session")[1]["token"]
+        assert request(base, "/api/settings/anthropic-key")[1] == {
+            "configured": False,
+        }
+        assert request(
+            base, "/api/settings/anthropic-key", method="POST",
+            data={"key": secret},
+        )[0] == 403
+        assert request(
+            base, "/api/settings/anthropic-key", method="POST",
+            data={"key": secret}, token=token,
+        )[1] == {"configured": True}
+        values = {
+            "niche": "number sense", "title": "API Book", "author": "A. Author",
+            "audience": "ages 7-9", "pages": 16, "year": 2026,
+            "generation_mode": "api",
+        }
+        assert request(
+            base, "/api/projects", method="POST", data=values, token=token,
+        )[0] == 200
+        status, result = request(
+            base, "/api/projects/API_Book/generate", method="POST",
+            data={"stage": "plan"}, token=token,
+        )
+        assert status == 200
+        job_id = result["job_id"]
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status, job = request(base, f"/api/jobs/{job_id}")
+            if job["state"] in ("complete", "error"):
+                break
+            time.sleep(0.025)
+        assert status == 200 and job["state"] == "complete"
+        assert job["usage"] == {"input_tokens": 11, "output_tokens": 22}
+        assert (root / "API_Book" / "plan.json").is_file()
+        assert secret not in json.dumps(job)
+        assert secret not in (root / "API_Book" / "meta.json").read_text(
+            encoding="utf-8"
+        )

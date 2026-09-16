@@ -105,22 +105,27 @@ CLI parsing, and no renderer output changes.
 
 Browser acceptance test: a 24-content-page book is created through the form,
 all manual answers are pasted through the interface, the PDF is built and
-downloaded, and existing books remain untouched. API mode is visibly disabled
-until M3 is ready.
+downloaded, and existing books remain untouched.
 
 Exit gate: a complete book can be produced through copy/paste without touching a
 terminal or editing JSON files manually.
 
 ### M3 — Automatic API generation
 
-- Define a provider-neutral generation adapter.
-- Keep manual copy/paste as an equal adapter, not a fallback.
-- Adapt the current Anthropic client first; add other providers separately.
-- Store API secrets in Windows credential storage, never project files.
-- Persist each accepted response immediately.
-- Support retrying only the failed stage or batch.
-- Add cancellation, timeouts, usage reporting, and friendly network errors.
-- Prove API/manual parity at the validator and persistence boundary.
+- [x] Define a provider-neutral generation adapter.
+- [x] Keep manual copy/paste as an equal adapter, not a fallback.
+- [x] Adapt Anthropic first; other providers remain future extensions.
+- [x] Store API secrets in Windows Credential Manager, never project files.
+- [x] Persist each accepted response immediately.
+- [x] Resume at the failed stage or batch, leaving accepted work immutable.
+- [x] Add cancellation between calls, timeouts, usage reporting, and friendly
+  network errors.
+- [x] Prove API/manual parity at the validator and persistence boundary with
+  fake-provider tests; browser-test API controls without spending a key.
+
+The live provider call and Windows Credential Manager backend still need a
+user-machine acceptance check with a real key; the test suite never sends a
+billable request. M3 is code-complete with that external integration caveat.
 
 Exit gate: automatic generation is resumable and produces the same accepted
 workspace format as manual mode.

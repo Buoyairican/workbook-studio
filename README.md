@@ -15,8 +15,13 @@ the JSON answer (or load a JSON file), and Studio validates and saves it before
 unlocking the next step. The optional block-selection step can be skipped. At
 the end, **Make print-ready PDF** produces a verified, versioned output; older
 PDF versions are never overwritten. Existing books under `book/` appear
-read-only. Automatic API generation is being added separately and is visibly
-unavailable in the interface until it is ready.
+read-only. For automatic generation, choose **Automatic via Anthropic API**
+when creating the book, save your own API key in the app, then start the whole
+book or generate one stage at a time. Accepted answers are saved after every
+stage and batch; you can stop and resume, or use the manual prompts in the
+same book. The key stays in Windows Credential Manager, while prompts are sent
+to Anthropic and may incur provider charges. The key is never saved in a book
+project.
 
 For convenience, right-click the launcher and choose **Create shortcut**; you
 can move that shortcut to your desktop. Initial installation may take several
