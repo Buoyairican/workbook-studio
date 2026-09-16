@@ -109,7 +109,7 @@ class ManagedStages:
                 "invalid_project", "The workbook project details need attention.",
                 details=(str(exc),),
             ) from None
-        from .service import ENGINE_ID, ENGINE_VERSION, STYLE_ID, STYLE_VERSION
+        from .service import ENGINE_ID, ENGINE_VERSION
 
         if (
             studio.get("project_id") != self.path.name
@@ -120,12 +120,13 @@ class ManagedStages:
             )
             or studio.get("engine") != {"id": ENGINE_ID, "version": ENGINE_VERSION}
             or studio.get("category") != {"id": ENGINE_ID, "version": ENGINE_VERSION}
-            or studio.get("style") != {"id": STYLE_ID, "version": STYLE_VERSION}
         ):
             raise StudioError(
                 "unsupported_project_version",
                 "This project's engine or style version is not supported here.",
             )
+        style = studio["style"]
+        self.service._category_for_project(self.path)
 
     def _artifact(self, relative: str | Path, stage: Stage | None = None) -> Path:
         try:

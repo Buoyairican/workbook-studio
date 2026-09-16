@@ -40,8 +40,9 @@ def _snapshot_data(project: ProjectSnapshot) -> dict:
     }
 
 
-def create_app(projects_root: Path, *, provider_factory=None, credential_store=None) -> FastAPI:
-    service = WorkbookService(projects_root)
+def create_app(projects_root: Path, *, provider_factory=None, credential_store=None,
+               registry=None) -> FastAPI:
+    service = WorkbookService(projects_root, registry=registry)
     credential_store = credential_store or WindowsCredentialStore()
     provider_factory = provider_factory or AnthropicProvider
     token = secrets.token_urlsafe(32)
@@ -108,6 +109,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         return {"projects": [_snapshot_data(project)
                              for project in service.list_projects()]}
 
+    @app.get("/api/definitions")
+    def definitions():
+        return service.registry.public_catalog()
+
     @app.get("/api/settings/anthropic-key")
     def key_status():
         return JSONResponse(
@@ -133,6 +138,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/projects")
     async def create_project(request: Request):
         try:
+            if len(await request.body()) > 65536:
+                raise StudioError(
+                    "invalid_book_details", "Book details are too large.",
+                )
             values = await request.json()
             if not isinstance(values, dict):
                 raise ValueError("expected a book details object")

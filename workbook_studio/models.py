@@ -43,6 +43,7 @@ class BookSpec:
     category_version: int = 1
     style_id: str = "legacy-monochrome-comic-neue"
     style_version: int = 1
+    details: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

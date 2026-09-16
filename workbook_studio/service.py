@@ -6,6 +6,7 @@ status. It does not generate content, render, or modify legacy workspaces.
 from __future__ import annotations
 
 import json
+import math
 import unicodedata
 import uuid
 from datetime import datetime, timezone
@@ -26,6 +27,10 @@ from .models import (
     StageState,
     StudioError,
 )
+from .definitions import (
+    LEGACY_CATEGORY_ID, LEGACY_CATEGORY_VERSION,
+    LEGACY_STYLE_ID, LEGACY_STYLE_VERSION, default_registry,
+)
 from .storage import (
     append_json_line,
     atomic_write_json,
@@ -39,26 +44,95 @@ from .stages import ManagedStages
 
 
 STUDIO_SCHEMA_VERSION = 1
-ENGINE_ID = "legacy-workbook"
-ENGINE_VERSION = 1
-STYLE_ID = "legacy-monochrome-comic-neue"
-STYLE_VERSION = 1
+ENGINE_ID = LEGACY_CATEGORY_ID
+ENGINE_VERSION = LEGACY_CATEGORY_VERSION
+STYLE_ID = LEGACY_STYLE_ID
+STYLE_VERSION = LEGACY_STYLE_VERSION
 
 
 class WorkbookService:
-    def __init__(self, projects_root: Path):
+    def __init__(self, projects_root: Path, *, registry=None):
         self.projects_root = projects_root.resolve()
+        self.registry = registry or default_registry()
+
+    def _category_for_project(self, project: str | Path):
+        path = self.resolve_project(project)
+        try:
+            meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise StudioError(
+                "invalid_project", "The workbook project metadata cannot be read.",
+                details=(str(exc),),
+            ) from None
+        studio = meta.get("studio") if isinstance(meta, dict) else None
+        if not isinstance(studio, dict):
+            raise StudioError(
+                "read_only_project", "Existing legacy books are read-only here.",
+            )
+        category_data = studio.get("category", {})
+        style_data = studio.get("style", {})
+        if not isinstance(category_data, dict) or not isinstance(style_data, dict):
+            raise StudioError(
+                "unsupported_project_version", "This project's definition is invalid.",
+            )
+        try:
+            category, style = self.registry.pair(
+                category_data.get("id"), category_data.get("version"),
+                style_data.get("id"), style_data.get("version"),
+            )
+        except StudioError as exc:
+            raise StudioError(
+                "unsupported_project_version", exc.message,
+            ) from None
+        if studio.get("engine") != {
+            "id": category.engine_id, "version": category.engine_version,
+        }:
+            raise StudioError(
+                "unsupported_project_version", "This project's engine version is invalid.",
+            )
+        stored_pins = studio.get("definition_fingerprints")
+        if stored_pins is None and (
+            category.key != (ENGINE_ID, ENGINE_VERSION)
+            or style.key != (STYLE_ID, STYLE_VERSION)
+        ):
+            raise StudioError(
+                "definition_changed",
+                "This extension's saved identity is missing. The book is read-only.",
+            )
+        try:
+            current_pins = self.registry.fingerprints(category, style)
+        except (OSError, ValueError, TypeError):
+            raise StudioError(
+                "definition_changed", "This extension cannot be verified. The book is read-only.",
+            ) from None
+        if stored_pins is not None and stored_pins != current_pins:
+            raise StudioError(
+                "definition_changed",
+                "This book's category or style definition changed without a new version. "
+                "Its files remain untouched.",
+            )
+        return category
 
     def get_prompt(
         self, project: str | Path, stage: Stage | str,
         *, batch_number: int | None = None,
     ) -> str:
+        category = self._category_for_project(project)
+        if category.runtime is not None:
+            return category.runtime.get_prompt(
+                self, project, stage, batch_number=batch_number,
+            )
         return ManagedStages(self, project).prompt(stage, batch_number=batch_number)
 
     def accept_response(
         self, project: str | Path, stage: Stage | str,
         payload: str | dict, *, batch_number: int | None = None,
     ) -> ProjectSnapshot:
+        category = self._category_for_project(project)
+        if category.runtime is not None:
+            return category.runtime.accept_response(
+                self, project, stage, payload, batch_number=batch_number,
+            )
         return ManagedStages(self, project).accept(
             stage, payload, batch_number=batch_number,
         )
@@ -67,6 +141,9 @@ class WorkbookService:
         """Check all build inputs without rendering or touching the output."""
         from .build import load_ready_book
 
+        category = self._category_for_project(project)
+        if category.runtime is not None:
+            return category.runtime.validate_build(self, project)
         _, readiness = load_ready_book(ManagedStages(self, project))
         return readiness
 
@@ -74,6 +151,9 @@ class WorkbookService:
         """Publish a versioned PDF only after all input and print checks pass."""
         from .build import build_pdf
 
+        category = self._category_for_project(project)
+        if category.runtime is not None:
+            return category.runtime.build_pdf(self, project, progress=progress)
         return build_pdf(ManagedStages(self, project), progress=progress)
 
     def latest_pdf(self, project: str | Path) -> Path | None:
@@ -111,6 +191,61 @@ class WorkbookService:
                 details=tuple(f"Check {label}." for label in invalid_text),
                 stage=Stage.DETAILS,
             )
+        category, _ = self.registry.pair(
+            spec.category_id, spec.category_version,
+            spec.style_id, spec.style_version,
+        )
+        if not isinstance(spec.details, dict):
+            raise StudioError(
+                "invalid_book_details", "Custom book details must be a form object.",
+                stage=Stage.DETAILS,
+            )
+        if set(spec.details) - {field.name for field in category.fields}:
+            raise StudioError(
+                "invalid_book_details", "This category does not use those custom details.",
+                stage=Stage.DETAILS,
+            )
+        for field in category.fields:
+            value = spec.details.get(field.name)
+            if field.required and (value is None or str(value).strip() == ""):
+                raise StudioError(
+                    "missing_book_details", f"Enter {field.label}.", stage=Stage.DETAILS,
+                )
+            if value is not None and field.kind == "number" and (
+                isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                raise StudioError(
+                    "invalid_book_details", f"{field.label} must be a number.",
+                    stage=Stage.DETAILS,
+                )
+            if value is not None and field.kind == "text" and (
+                not isinstance(value, str) or len(value) > 2000
+                or any(unicodedata.category(char).startswith("C") for char in value)
+            ):
+                raise StudioError(
+                    "invalid_book_details", f"Check {field.label}.",
+                    stage=Stage.DETAILS,
+                )
+            if value is not None and field.kind == "select" and (
+                not isinstance(value, str)
+                or value not in {option[0] for option in field.options}
+            ):
+                raise StudioError(
+                    "invalid_book_details", f"Choose a valid {field.label}.",
+                    stage=Stage.DETAILS,
+                )
+        try:
+            GenerationMode(spec.generation_mode)
+        except (TypeError, ValueError):
+            raise StudioError(
+                "unsupported_generation_mode",
+                "Choose manual ChatGPT mode or automatic API mode.",
+                stage=Stage.DETAILS,
+            ) from None
+        if category.runtime is not None:
+            category.runtime.validate_spec(spec)
+            return
         if (
             isinstance(spec.pages, bool)
             or not isinstance(spec.pages, int)
@@ -143,34 +278,6 @@ class WorkbookService:
                 details=(str(exc),),
                 stage=Stage.DETAILS,
             ) from None
-        if (
-            spec.category_id != ENGINE_ID
-            or type(spec.category_version) is not int
-            or spec.category_version != ENGINE_VERSION
-        ):
-            raise StudioError(
-                "unsupported_category",
-                "This version can create books with the legacy workbook engine only.",
-                stage=Stage.DETAILS,
-            )
-        if (
-            spec.style_id != STYLE_ID
-            or type(spec.style_version) is not int
-            or spec.style_version != STYLE_VERSION
-        ):
-            raise StudioError(
-                "unsupported_style",
-                "This version can create books with the legacy monochrome style only.",
-                stage=Stage.DETAILS,
-            )
-        try:
-            GenerationMode(spec.generation_mode)
-        except (TypeError, ValueError):
-            raise StudioError(
-                "unsupported_generation_mode",
-                "Choose manual ChatGPT mode or automatic API mode.",
-                stage=Stage.DETAILS,
-            ) from None
 
     @staticmethod
     def _now() -> str:
@@ -179,6 +286,25 @@ class WorkbookService:
     @staticmethod
     def _journal_path(project_path: Path) -> Path:
         return project_artifact(project_path, ".studio/events.jsonl")
+
+    def studio_metadata(self, spec: BookSpec, project_id: str) -> dict:
+        """Pinned identity for an extension's new project metadata."""
+        category, style = self.registry.pair(
+            spec.category_id, spec.category_version,
+            spec.style_id, spec.style_version,
+        )
+        return {
+            "schema_version": STUDIO_SCHEMA_VERSION,
+            "project_id": project_id,
+            "created_at": self._now(),
+            "generation_mode": GenerationMode(spec.generation_mode).value,
+            "engine": {"id": category.engine_id,
+                       "version": category.engine_version},
+            "category": {"id": spec.category_id,
+                         "version": spec.category_version},
+            "style": {"id": spec.style_id, "version": spec.style_version},
+            "definition_fingerprints": self.registry.fingerprints(category, style),
+        }
 
     def _event(self, project_path: Path, kind: str, **data) -> None:
         append_json_line(
@@ -194,6 +320,12 @@ class WorkbookService:
 
     def create_project(self, spec: BookSpec) -> ProjectSnapshot:
         self._validate_spec(spec)
+        category, _ = self.registry.pair(
+            spec.category_id, spec.category_version,
+            spec.style_id, spec.style_version,
+        )
+        if category.runtime is not None:
+            return category.runtime.create_project(self, spec)
         generation_mode = GenerationMode(spec.generation_mode)
         self.projects_root.mkdir(parents=True, exist_ok=True)
         target = available_project_path(self.projects_root, spec.title)
@@ -213,18 +345,7 @@ class WorkbookService:
                 spec.year,
                 trim=spec.trim,
             )
-            meta["studio"] = {
-                "schema_version": STUDIO_SCHEMA_VERSION,
-                "project_id": target.name,
-                "created_at": self._now(),
-                "generation_mode": generation_mode.value,
-                "engine": {"id": ENGINE_ID, "version": ENGINE_VERSION},
-                "category": {
-                    "id": spec.category_id,
-                    "version": spec.category_version,
-                },
-                "style": {"id": STYLE_ID, "version": STYLE_VERSION},
-            }
+            meta["studio"] = self.studio_metadata(spec, target.name)
             atomic_write_json(workspace.meta_path, meta)
             # Workspace.init writes absolute answer paths into the brief
             # headers. Publish prompts that point to the final project, not
@@ -324,6 +445,10 @@ class WorkbookService:
 
         studio = meta.get("studio") if isinstance(meta.get("studio"), dict) else None
         managed = bool(studio and studio.get("schema_version") == STUDIO_SCHEMA_VERSION)
+        if managed:
+            category = self._category_for_project(path)
+            if category.runtime is not None:
+                return category.runtime.snapshot(self, path, meta)
         generation_mode = None
         if managed:
             try:

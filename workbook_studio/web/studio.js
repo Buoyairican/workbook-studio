@@ -1,7 +1,7 @@
 const state = {
   token: '', projects: [], current: null, openStage: null, batch: 1, job: null,
   generationJob: null, generationPolling: false, generationProgress: null,
-  generationNotice: '', keyConfigured: null, keyStatusError: ''
+  generationNotice: '', keyConfigured: null, keyStatusError: '', definitions: null
 };
 const draftKey = (name, batch=state.batch) => `studio-draft-${state.current?.id}-${name}-${name === 'content' ? batch : 0}`;
 const $ = (selector) => document.querySelector(selector);
@@ -438,6 +438,45 @@ async function openProject(id) {
     if (state.generationJob?.projectId === id) pollGenerationJob(state.generationJob.id);
   } catch (error) { toast(error.message); }
 }
+function definitionKey(item) { return `${item.id}@${item.version}`; }
+function selectedCategory() {
+  return state.definitions?.categories?.find(
+    (item) => definitionKey(item) === $('#category-select').value
+  );
+}
+function renderCategoryFields() {
+  const category = selectedCategory();
+  if (!category) return;
+  const oldStyle = $('#style-select').value;
+  const styles = category.styles.map((ref) =>
+    state.definitions.styles.find((item) => item.id === ref.id && item.version === ref.version)
+  ).filter(Boolean);
+  $('#style-select').innerHTML = styles.map((style) =>
+    `<option value="${safe(definitionKey(style))}">${safe(style.label)}</option>`
+  ).join('');
+  if (styles.some((style) => definitionKey(style) === oldStyle)) $('#style-select').value = oldStyle;
+  $('#category-description').textContent = category.description || 'Choose the format for this book.';
+  $('#category-extra-fields').innerHTML = (category.fields || []).map((field) => {
+    const required = field.required ? '<span class="required">Required</span>' : '';
+    const input = field.kind === 'select' ?
+      `<select data-detail-field="${safe(field.name)}" ${field.required ? 'required' : ''}>${(field.options || []).map((option) => `<option value="${safe(option.value)}">${safe(option.label)}</option>`).join('')}</select>` :
+      `<input data-detail-field="${safe(field.name)}" type="${field.kind === 'number' ? 'number' : 'text'}" ${field.required ? 'required' : ''} placeholder="${safe(field.placeholder || '')}">`;
+    return `<label class="field field-wide">${safe(field.label)} ${required}${input}</label>`;
+  }).join('');
+}
+async function loadDefinitions() {
+  try {
+    state.definitions = await api('/api/definitions');
+    const oldCategory = $('#category-select').value;
+    $('#category-select').innerHTML = state.definitions.categories.map((item) =>
+      `<option value="${safe(definitionKey(item))}">${safe(item.label)}</option>`
+    ).join('');
+    if (state.definitions.categories.some((item) => definitionKey(item) === oldCategory)) {
+      $('#category-select').value = oldCategory;
+    }
+    renderCategoryFields();
+  } catch { /* The built-in category remains available if catalog loading fails. */ }
+}
 function showForm() { $('#form-error').classList.add('hidden'); $('#new-dialog').showModal(); }
 
 $('#new-book').addEventListener('click', showForm);
@@ -473,16 +512,27 @@ $('#generation-mode').addEventListener('change', (event) => {
     'Uses your own Anthropic API key. You can still copy and paste answers manually. API use may incur charges.' :
     'No API key is needed for copy & paste.';
 });
+$('#category-select').addEventListener('change', renderCategoryFields);
 $('#book-form').elements.namedItem('year').value = new Date().getFullYear();
 $('#book-form').addEventListener('submit', async (event) => {
   event.preventDefault(); const form = event.currentTarget;
   if (!form.reportValidity()) return;
   const values = Object.fromEntries(new FormData(form));
   values.pages = Number(values.pages); values.year = Number(values.year);
+  [values.category_id, values.category_version] = values.category_id.split('@');
+  [values.style_id, values.style_version] = values.style_id.split('@');
+  values.category_version = Number(values.category_version);
+  values.style_version = Number(values.style_version);
+  values.details = {};
+  form.querySelectorAll('[data-detail-field]').forEach((field) => {
+    if (field.value !== '') values.details[field.dataset.detailField] =
+      field.type === 'number' ? Number(field.value) : field.value;
+  });
   const submit = form.querySelector('[type="submit"]'); submit.disabled = true;
   try {
     const project = await api('/api/projects', {method:'POST', body:JSON.stringify(values)});
     $('#new-dialog').close(); form.reset(); form.elements.namedItem('year').value = new Date().getFullYear();
+    renderCategoryFields();
     $('#generation-help').textContent = 'No API key is needed for copy & paste.';
     await refreshProjects(project.id); await openProject(project.id);
     toast(project.generation_mode === 'api' ? 'Workbook created. Set up your API key to start, or use the manual prompts.' : 'Workbook created. Start with a prompt when you are ready.');
@@ -493,6 +543,7 @@ $('#book-form').addEventListener('submit', async (event) => {
 (async () => {
   try {
     const session = await api('/api/session'); state.token = session.token;
+    await loadDefinitions();
     await refreshProjects();
     const requested = new URLSearchParams(location.search).get('project');
     if (requested) await openProject(requested); else welcome();

@@ -160,6 +160,7 @@ def run_generation(
     if progress is None:
         progress = lambda *_: None
     usage_in = usage_out = completed = 0
+    category = service._category_for_project(project_id)
     total_batches = next(s.total for s in snapshot.stages if s.stage == Stage.CONTENT)
     stages = ([Stage.BLOCKS, Stage.PLAN, Stage.INTRO, Stage.CONTENT, Stage.BUILD]
               if selected == "all" else [Stage(selected)])
@@ -177,7 +178,10 @@ def run_generation(
         check_cancel()
         label = f"content batch {batch} of {total_batches}" if batch else stage.value
         prompt = service.get_prompt(project_id, stage, batch_number=batch)
-        model, max_tokens, temperature = _LIMITS[stage]
+        model, max_tokens, temperature = (
+            category.runtime.generation_settings(stage)
+            if category.runtime is not None else _LIMITS[stage]
+        )
         last_error = None
         for attempt in range(3):
             check_cancel()

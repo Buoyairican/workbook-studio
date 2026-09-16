@@ -76,7 +76,9 @@ def load_ready_book(stages: ManagedStages) -> tuple[Book, BuildReadiness]:
         ) from None
 
     meta = stages.meta
-    book = Book(
+    style = stages.meta["studio"]["style"]
+    book_type = stages.service.registry.style(style["id"], style["version"]).book_factory
+    book = book_type(
         title=meta["title"], author=meta["author"], niche=meta["niche"],
         plan=plan, pages=pages, intro=intro, year=meta["year"],
         trim=C.get_trim(meta["trim"]),
@@ -211,7 +213,11 @@ def build_pdf(stages: ManagedStages, progress: Progress | None = None) -> BuildR
         manifest = {
             "schema_version": 1,
             "engine": stages.meta["studio"]["engine"],
+            "category": stages.meta["studio"]["category"],
             "style": stages.meta["studio"]["style"],
+            "definition_fingerprints": stages.meta["studio"].get(
+                "definition_fingerprints"
+            ),
             "created_at": datetime.now(timezone.utc).isoformat(),
             "readiness": asdict(readiness),
             "inputs": source_hashes,
@@ -281,6 +287,11 @@ def verified_output(stages: ManagedStages, batch_count: int) -> tuple[Path | Non
                 manifest.get("schema_version") != 1
                 or manifest.get("engine") != stages.meta["studio"]["engine"]
                 or manifest.get("style") != stages.meta["studio"]["style"]
+                or (manifest.get("category") is not None
+                    and manifest.get("category") != stages.meta["studio"]["category"])
+                or manifest.get("definition_fingerprints") != stages.meta["studio"].get(
+                    "definition_fingerprints"
+                )
                 or manifest.get("inputs") != current
             ):
                 continue

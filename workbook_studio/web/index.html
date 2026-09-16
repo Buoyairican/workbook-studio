@@ -23,7 +23,10 @@
     <form id="book-form" novalidate>
       <div class="modal-head"><div><span class="eyebrow">NEW PROJECT</span><h2>Tell us about this book</h2><p>These details shape the prompts and the final print layout.</p></div><button id="close-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
       <div class="form-grid">
-        <label class="field field-wide">Book category or topic <span class="required">Required</span><input name="niche" required placeholder="e.g. Number sense, phonics, logic puzzles"></label>
+        <label class="field">Book category<select name="category_id" id="category-select"><option value="legacy-workbook@1">Classic activity workbook</option></select></label>
+        <label class="field">Visual style<select name="style_id" id="style-select"><option value="legacy-monochrome-comic-neue@1">Classic monochrome · Comic Neue</option></select></label>
+        <div class="field field-wide" id="category-description">The original workbook format, with its established page layout and block types.</div>
+        <label class="field field-wide">Book topic <span class="required">Required</span><input name="niche" required placeholder="e.g. Number sense, phonics, logic puzzles"></label>
         <label class="field field-wide">Book title <span class="required">Required</span><input name="title" required placeholder="e.g. My First Number Workbook"></label>
         <label class="field">Author name <span class="required">Required</span><input name="author" required placeholder="Name shown in the PDF"></label>
         <label class="field">Target age or grade <span class="required">Required</span><input name="audience" required placeholder="e.g. ages 7–9 or grade 2"></label>
@@ -31,6 +34,7 @@
         <label class="field">Content pages<input name="pages" type="number" min="18" max="822" step="2" value="80" required><small>Choose an even number from 18 to 822. Front matter adds 6 pages.</small></label>
         <label class="field">Publication year<input name="year" type="number" min="1900" max="2100" required></label>
         <label class="field">Generation method<select name="generation_mode" id="generation-mode"><option value="manual">Copy & paste with ChatGPT</option><option value="api">Automatic via Anthropic API</option></select><small id="generation-help">No API key is needed for copy & paste.</small></label>
+        <div id="category-extra-fields" class="form-grid field-wide"></div>
       </div>
       <div id="form-error" class="notice notice-error hidden" role="alert"></div>
       <div class="modal-actions"><button id="cancel-dialog" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Create workbook →</button></div>

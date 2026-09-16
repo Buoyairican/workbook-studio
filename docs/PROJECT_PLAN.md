@@ -142,17 +142,20 @@ Exit gate: routine book production no longer requires development tools.
 
 ### M5 — Versioned extension architecture
 
-- Register the existing implementation unchanged as `legacy-workbook@1`.
-- Register the current appearance unchanged as
+- [x] Register the existing implementation unchanged as `legacy-workbook@1`.
+- [x] Register the current appearance unchanged as
   `legacy-monochrome-comic-neue@1`.
-- Resolve old workspaces with no version fields to those legacy versions.
-- Add versioned category definitions for form fields, prompts, supported ages,
-  trims, styles, blocks, defaults, and selection rules.
-- Add versioned style definitions for CSS, typography, assets, palette, and front
-  matter.
-- Aggregate new block metadata, schema, renderer, budget, validation, answer,
-  CSS, mock data, and tests into one definition package.
-- Add registry consistency tests across all required block capabilities.
+- [x] Keep old workspaces with no version fields read-only on the legacy path.
+- [x] Add exact-version registry, compatible category/style selection in the
+  form, custom form-field metadata, plugin discovery, source fingerprints,
+  fail-closed resolution, and a complete category workflow adapter seam.
+- [x] Prove a new style can register and render through the legacy category
+  without changing its definition or output.
+- [ ] Provide a production-ready second category or version with its own
+  contained block registry, prompts, schemas, budget, renderer, answer logic,
+  and full PDF integration test.
+- [ ] Add startup consistency checks across every block capability in that
+  new category, not only registry-level identity/compatibility checks.
 
 Exit gate: a new definition cannot change legacy resolution or output, and a new
 category/style/block is discovered without editing unrelated registries.

@@ -9,7 +9,9 @@ it installs pinned dependencies into this project's `.venv` and installs
 Chromium without changing your global Python packages. The launcher opens a private
 browser interface on `127.0.0.1`. Use **Quit Studio** in the sidebar when done.
 
-Choose a topic/category, age or grade, title, author, trim size, and page count.
+Choose a book category and visual style, topic, age or grade, title, author,
+trim size, and page count. The current built-in choice is the classic activity
+workbook; installed versioned extensions appear in the same form.
 For the manual route, each step gives you a prompt to copy into ChatGPT. Paste
 the JSON answer (or load a JSON file), and Studio validates and saves it before
 unlocking the next step. The optional block-selection step can be skipped. At
@@ -22,6 +24,11 @@ stage and batch; you can stop and resume, or use the manual prompts in the
 same book. The key stays in Windows Credential Manager, while prompts are sent
 to Anthropic and may incur provider charges. The key is never saved in a book
 project.
+
+See [Extending Workbook Studio](docs/EXTENDING.md) for the versioned
+category/style registration contract. New custom block implementations still
+require a code-reviewed category version and tests; they are not editable in
+the graphical interface yet.
 
 For convenience, right-click the launcher and choose **Create shortcut**; you
 can move that shortcut to your desktop. Initial installation may take several
