@@ -63,6 +63,23 @@ class WorkbookService:
             stage, payload, batch_number=batch_number,
         )
 
+    def validate_build(self, project: str | Path):
+        """Check all build inputs without rendering or touching the output."""
+        from .build import load_ready_book
+
+        _, readiness = load_ready_book(ManagedStages(self, project))
+        return readiness
+
+    def build_pdf(self, project: str | Path, progress=None):
+        """Publish a versioned PDF only after all input and print checks pass."""
+        from .build import build_pdf
+
+        return build_pdf(ManagedStages(self, project), progress=progress)
+
+    def latest_pdf(self, project: str | Path) -> Path | None:
+        """Return only a verified PDF matching the current saved inputs."""
+        return self.snapshot(project).latest_pdf
+
     def _validate_spec(self, spec: BookSpec) -> None:
         text_fields = (
             ("book category", spec.niche),
@@ -403,6 +420,17 @@ class WorkbookService:
             and completed_batches == expected_batches and not content_error
         )
         pdf_found = (path / "out" / "book.pdf").is_file()
+        latest_pdf = None
+        stale_build = False
+        if managed and plan_valid and intro_valid and content_done:
+            try:
+                from .build import verified_output
+
+                latest_pdf, stale_build = verified_output(
+                    ManagedStages(self, path), expected_batches,
+                )
+            except StudioError:
+                stale_build = True
 
         stages = (
             StageSnapshot(Stage.DETAILS, StageState.COMPLETE),
@@ -437,10 +465,16 @@ class WorkbookService:
             ),
             StageSnapshot(
                 Stage.BUILD,
-                StageState.READY if intro_valid and content_done
-                else StageState.LOCKED,
-                message=("An existing PDF was found, but this service has not "
-                         "verified its build yet." if pdf_found else ""),
+                StageState.COMPLETE if latest_pdf
+                else (StageState.ERROR if stale_build else
+                      (StageState.READY if intro_valid and content_done
+                       else StageState.LOCKED)),
+                message=(
+                    "A previous PDF no longer matches this book or failed verification."
+                    if stale_build and not latest_pdf else
+                    "An existing PDF was found, but this service has not "
+                    "verified its build yet." if pdf_found and not latest_pdf else ""
+                ),
             ),
         )
         return ProjectSnapshot(
@@ -451,4 +485,5 @@ class WorkbookService:
             managed=managed,
             generation_mode=generation_mode,
             stages=stages,
+            latest_pdf=latest_pdf,
         )

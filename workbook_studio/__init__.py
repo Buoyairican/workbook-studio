@@ -10,9 +10,12 @@ from .models import (
     StudioError,
 )
 from .service import WorkbookService
+from .build import BuildReadiness, BuildResult
 
 __all__ = [
     "BookSpec",
+    "BuildReadiness",
+    "BuildResult",
     "GenerationMode",
     "ProjectSnapshot",
     "Stage",

@@ -72,14 +72,16 @@ baseline.
   content batch, with prewrite validation and immutable accepted JSON.
 - [x] Regenerate prompts after accepted dependencies and reconstruct batch
   progress from disk for resume.
-- [ ] Expose rendering, export, answers, and preflight as separate operations.
-- [ ] Enforce plan and content checks before every build.
-- [ ] Add structured progress events and friendly error translation.
-- [ ] Complete acceptance, resume, and full-pipeline lifecycle tests.
+- [x] Expose validated build, rendering/export, answer key, and preflight
+  through the service, with versioned immutable output bundles.
+- [x] Enforce plan and content checks before every build.
+- [x] Add build progress callbacks and friendly stage errors.
+- [x] Test acceptance, resume, failed preflight, versioned builds, and stale
+  output detection with a real PDF integration case.
 
-Current slices: safe managed-project creation, read-only legacy discovery, and
-shared validated answer acceptance are implemented. Rendering and legacy book
-artifacts remain untouched.
+Current slices: safe managed-project creation, read-only legacy discovery,
+shared validated answer acceptance, and staged/versioned PDF builds are
+implemented. Legacy book artifacts and renderer code remain untouched.
 
 Exit gate: the entire pipeline can be driven safely through Python calls without
 CLI parsing, and no renderer output changes.

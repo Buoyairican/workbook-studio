@@ -63,6 +63,7 @@ class ProjectSnapshot:
     managed: bool
     generation_mode: GenerationMode | None
     stages: tuple[StageSnapshot, ...]
+    latest_pdf: Path | None = None
 
 
 class StudioError(Exception):

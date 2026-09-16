@@ -92,6 +92,8 @@ class ManagedStages:
             ))
             or isinstance(self.meta.get("pages"), bool)
             or not isinstance(self.meta.get("pages"), int)
+            or isinstance(self.meta.get("year"), bool)
+            or not isinstance(self.meta.get("year"), int)
         ):
             raise StudioError(
                 "invalid_project", "The workbook project details are incomplete or invalid.",
