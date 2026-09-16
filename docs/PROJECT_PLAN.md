@@ -68,14 +68,18 @@ baseline.
 - [x] Add atomic JSON writes and a small append-only event journal.
 - [x] Add project creation, discovery, stage-status, corruption, and
   overwrite-protection tests.
-- [ ] Expose block selection, planning, intro, each content batch, validation,
-  rendering, export, answers, and preflight as separate operations.
+- [x] Add shared manual/API acceptance for blocks, plan, intro, and each
+  content batch, with prewrite validation and immutable accepted JSON.
+- [x] Regenerate prompts after accepted dependencies and reconstruct batch
+  progress from disk for resume.
+- [ ] Expose rendering, export, answers, and preflight as separate operations.
 - [ ] Enforce plan and content checks before every build.
 - [ ] Add structured progress events and friendly error translation.
 - [ ] Complete acceptance, resume, and full-pipeline lifecycle tests.
 
-Current slice: safe managed-project creation and read-only legacy discovery are
-implemented. No generation, rendering, or legacy artifact code was changed.
+Current slices: safe managed-project creation, read-only legacy discovery, and
+shared validated answer acceptance are implemented. Rendering and legacy book
+artifacts remain untouched.
 
 Exit gate: the entire pipeline can be driven safely through Python calls without
 CLI parsing, and no renderer output changes.

@@ -24,6 +24,7 @@ class Stage(str, Enum):
 class StageState(str, Enum):
     LOCKED = "locked"
     READY = "ready"
+    SKIPPED = "skipped"
     COMPLETE = "complete"
     ERROR = "error"
 

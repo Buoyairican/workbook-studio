@@ -32,8 +32,10 @@ from .storage import (
     atomic_write_text,
     available_project_path,
     contained_child,
+    project_artifact,
     remove_creation_directory,
 )
+from .stages import ManagedStages
 
 
 STUDIO_SCHEMA_VERSION = 1
@@ -46,6 +48,20 @@ STYLE_VERSION = 1
 class WorkbookService:
     def __init__(self, projects_root: Path):
         self.projects_root = projects_root.resolve()
+
+    def get_prompt(
+        self, project: str | Path, stage: Stage | str,
+        *, batch_number: int | None = None,
+    ) -> str:
+        return ManagedStages(self, project).prompt(stage, batch_number=batch_number)
+
+    def accept_response(
+        self, project: str | Path, stage: Stage | str,
+        payload: str | dict, *, batch_number: int | None = None,
+    ) -> ProjectSnapshot:
+        return ManagedStages(self, project).accept(
+            stage, payload, batch_number=batch_number,
+        )
 
     def _validate_spec(self, spec: BookSpec) -> None:
         text_fields = (
@@ -110,13 +126,21 @@ class WorkbookService:
                 details=(str(exc),),
                 stage=Stage.DETAILS,
             ) from None
-        if spec.category_id != ENGINE_ID or spec.category_version != ENGINE_VERSION:
+        if (
+            spec.category_id != ENGINE_ID
+            or type(spec.category_version) is not int
+            or spec.category_version != ENGINE_VERSION
+        ):
             raise StudioError(
                 "unsupported_category",
                 "This version can create books with the legacy workbook engine only.",
                 stage=Stage.DETAILS,
             )
-        if spec.style_id != STYLE_ID or spec.style_version != STYLE_VERSION:
+        if (
+            spec.style_id != STYLE_ID
+            or type(spec.style_version) is not int
+            or spec.style_version != STYLE_VERSION
+        ):
             raise StudioError(
                 "unsupported_style",
                 "This version can create books with the legacy monochrome style only.",
@@ -137,7 +161,7 @@ class WorkbookService:
 
     @staticmethod
     def _journal_path(project_path: Path) -> Path:
-        return project_path / ".studio" / "events.jsonl"
+        return project_artifact(project_path, ".studio/events.jsonl")
 
     def _event(self, project_path: Path, kind: str, **data) -> None:
         append_json_line(
@@ -322,6 +346,8 @@ class WorkbookService:
                 ValueError,
             ) as exc:
                 blocks_message = str(exc)
+        elif (path / "plan.json").exists():
+            blocks_message = "Skipped; the plan uses the automatic keyword block set."
 
         plan_path = path / "plan.json"
         plan_valid = False
@@ -329,6 +355,8 @@ class WorkbookService:
         plan = None
         if plan_path.is_file():
             try:
+                if blocks_path.is_file() and not blocks_valid:
+                    raise ValueError("The saved block selection must be fixed first.")
                 plan_problems = workspace.check_plan()
                 if plan_problems:
                     plan_message = "; ".join(plan_problems[:3])
@@ -381,7 +409,8 @@ class WorkbookService:
             StageSnapshot(
                 Stage.BLOCKS,
                 (StageState.COMPLETE if blocks_valid else StageState.ERROR)
-                if blocks_path.is_file() else StageState.READY,
+                if blocks_path.is_file()
+                else (StageState.SKIPPED if plan_path.exists() else StageState.READY),
                 message=blocks_message,
             ),
             StageSnapshot(

@@ -51,6 +51,19 @@ def contained_child(root: Path, child: str | Path) -> Path:
     return candidate
 
 
+def project_artifact(root: Path, relative: str | Path) -> Path:
+    """Resolve a known project artifact without following redirected paths."""
+    root = root.resolve()
+    relative = Path(relative)
+    if relative.is_absolute():
+        raise ValueError("artifact path must be relative to its project")
+    candidate = root / relative
+    if candidate.resolve() != candidate:
+        raise ValueError(f"artifact path is redirected or escapes the project: {candidate}")
+    contained_child(root, candidate)
+    return candidate
+
+
 def available_project_path(root: Path, title: str) -> Path:
     base = safe_project_id(title)
     candidate = contained_child(root, base)
