@@ -44,7 +44,7 @@ Turn the existing `kidsbook` pipeline into a reliable local application that:
 
 ### M0 — Safety baseline
 
-Status: in progress
+Status: complete
 
 - [x] Initialize local Git history and commit the received source tree.
 - [x] Run the existing environment check and test suite.
@@ -62,15 +62,20 @@ baseline.
 
 ### M1 — Stable application service
 
-- Introduce a UI-independent service around `Workspace`.
-- Define typed project/stage/status/error/result objects.
-- Use exact workspace paths and Windows-safe, collision-safe project IDs.
-- Add atomic JSON writes and a small append-only event journal.
-- Expose block selection, planning, intro, each content batch, validation,
+- [x] Introduce a UI-independent service around `Workspace`.
+- [x] Define typed project/stage/status/error/result objects.
+- [x] Use exact workspace paths and Windows-safe, collision-safe project IDs.
+- [x] Add atomic JSON writes and a small append-only event journal.
+- [x] Add project creation, discovery, stage-status, corruption, and
+  overwrite-protection tests.
+- [ ] Expose block selection, planning, intro, each content batch, validation,
   rendering, export, answers, and preflight as separate operations.
-- Enforce plan and content checks before every build.
-- Add structured progress events and friendly error translation.
-- Add lifecycle, validation, resume, and overwrite-protection tests.
+- [ ] Enforce plan and content checks before every build.
+- [ ] Add structured progress events and friendly error translation.
+- [ ] Complete acceptance, resume, and full-pipeline lifecycle tests.
+
+Current slice: safe managed-project creation and read-only legacy discovery are
+implemented. No generation, rendering, or legacy artifact code was changed.
 
 Exit gate: the entire pipeline can be driven safely through Python calls without
 CLI parsing, and no renderer output changes.
