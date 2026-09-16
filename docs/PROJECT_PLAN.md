@@ -50,10 +50,10 @@ Status: in progress
 - [x] Run the existing environment check and test suite.
 - [x] Record an immutable manifest for existing book inputs and outputs.
 - [x] Add a test that reports missing or changed legacy artifacts.
-- [ ] Add a fixed-seed current-engine fixture for both trim sizes.
-- [ ] Record fitted HTML hashes and selected raster-page fingerprints.
-- [ ] Pin the dependency set used to establish the current-engine baseline.
-- [ ] Document the known legacy preflight findings without modifying old PDFs.
+- [x] Add a fixed-seed current-engine fixture for both trim sizes.
+- [x] Record fitted HTML hashes and selected raster-page fingerprints.
+- [x] Pin the dependency set used to establish the current-engine baseline.
+- [x] Document the known legacy preflight findings without modifying old PDFs.
 
 Exit gate: the received source is recoverable, stored book artifacts are
 integrity-verifiable, and a future renderer change cannot silently alter either
