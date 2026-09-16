@@ -1,0 +1,4 @@
+# Local Studio runtime, pinned alongside the renderer visual-baseline set.
+-r requirements-lock.txt
+fastapi==0.115.12
+uvicorn==0.34.1

@@ -88,16 +88,25 @@ CLI parsing, and no renderer output changes.
 
 ### M2 — Guided manual-generation UI
 
-- Add a local-only FastAPI application bound to `127.0.0.1`.
-- Add the new-book form using fields provided by the selected category.
-- Add the stage timeline and exact progress/status display.
-- Show each generated prompt with Copy, Save, and Open ChatGPT actions.
-- Accept pasted text or uploaded JSON, extract the JSON, validate it, and save it
+- [x] Add a local-only FastAPI application bound to `127.0.0.1` with a per-run
+  write token and Host/Origin checks.
+- [x] Add a new-book form for the pinned legacy category. Category-defined
+  custom fields are deferred to M5.
+- [x] Add the stage timeline and exact progress/status display.
+- [x] Show each generated prompt with Copy, Save, and Open ChatGPT actions.
+- [x] Accept pasted text or a locally loaded JSON file, extract the JSON,
+  validate it, and save it
   only after all checks pass.
-- Generate correction prompts from validation errors.
-- Support per-batch progress, retry, and resume.
-- Add HTML/PDF preview and Open Output Folder actions.
-- Provide a `pythonw` launcher and Windows desktop shortcut/install step.
+- [x] Generate copyable correction requests from validation errors.
+- [x] Support per-batch progress, retry, and resume.
+- [x] Add verified HTML preview, PDF download, and Open Output Folder actions.
+- [x] Provide a `pythonw` launcher, one-click venv installer, and desktop
+  shortcut instructions.
+
+Browser acceptance test: a 24-content-page book is created through the form,
+all manual answers are pasted through the interface, the PDF is built and
+downloaded, and existing books remain untouched. API mode is visibly disabled
+until M3 is ready.
 
 Exit gate: a complete book can be produced through copy/paste without touching a
 terminal or editing JSON files manually.

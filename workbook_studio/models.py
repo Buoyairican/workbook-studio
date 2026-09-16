@@ -64,6 +64,7 @@ class ProjectSnapshot:
     generation_mode: GenerationMode | None
     stages: tuple[StageSnapshot, ...]
     latest_pdf: Path | None = None
+    completed_batches: tuple[int, ...] = ()
 
 
 class StudioError(Exception):

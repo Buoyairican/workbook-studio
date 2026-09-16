@@ -395,6 +395,7 @@ class WorkbookService:
                 intro_message = str(exc)
 
         completed_batches = 0
+        completed_batch_numbers = []
         content_error = ""
         if plan_valid and plan is not None:
             batches = workspace.batches(plan)
@@ -411,6 +412,7 @@ class WorkbookService:
                     if lint:
                         raise ValueError("; ".join(lint[:3]))
                     completed_batches += 1
+                    completed_batch_numbers.append(number)
                 except (SchemaError, OSError, ValueError,
                         json.JSONDecodeError) as exc:
                     content_error = f"batch-{number:02d}.json: {exc}"
@@ -486,4 +488,5 @@ class WorkbookService:
             generation_mode=generation_mode,
             stages=stages,
             latest_pdf=latest_pdf,
+            completed_batches=tuple(completed_batch_numbers),
         )

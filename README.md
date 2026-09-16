@@ -1,5 +1,27 @@
 # kidsbook
 
+## Workbook Studio — local graphical interface
+
+On Windows, double-click [Install Workbook Studio.cmd](Install%20Workbook%20Studio.cmd)
+once, then double-click [Launch Workbook Studio.cmd](Launch%20Workbook%20Studio.cmd)
+whenever you want to make a book. The installer needs Python 3 and Node.js;
+it installs pinned dependencies into this project's `.venv` and installs
+Chromium without changing your global Python packages. The launcher opens a private
+browser interface on `127.0.0.1`. Use **Quit Studio** in the sidebar when done.
+
+Choose a topic/category, age or grade, title, author, trim size, and page count.
+For the manual route, each step gives you a prompt to copy into ChatGPT. Paste
+the JSON answer (or load a JSON file), and Studio validates and saves it before
+unlocking the next step. The optional block-selection step can be skipped. At
+the end, **Make print-ready PDF** produces a verified, versioned output; older
+PDF versions are never overwritten. Existing books under `book/` appear
+read-only. Automatic API generation is being added separately and is visibly
+unavailable in the interface until it is ready.
+
+For convenience, right-click the launcher and choose **Create shortcut**; you
+can move that shortcut to your desktop. Initial installation may take several
+minutes. Routine use does not require a command line or code editor.
+
 Generates print-ready 6×9in PDF workbooks for children aged 4–12, sized for
 Amazon KDP, from one line of input.
 
