@@ -1,7 +1,17 @@
 @echo off
 cd /d "%~dp0"
 echo Installing Workbook Studio on this PC...
-py -3 -m venv .venv
+python -m venv .venv
+if errorlevel 1 (
+  py -3 -m venv .venv
+  if errorlevel 1 goto failed
+)
+.venv\Scripts\python.exe -c "import sys; sys.exit(sys.version_info < (3, 10))"
+if errorlevel 1 (
+  echo Python 3.10 or newer is required.
+  goto failed
+)
+.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
 if errorlevel 1 goto failed
 .venv\Scripts\python.exe -m pip install -r requirements-ui.txt
 if errorlevel 1 goto failed

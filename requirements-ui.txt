@@ -1,6 +1,7 @@
-# Local Studio runtime, pinned alongside the renderer visual-baseline set.
--r requirements-lock.txt
+# Install after requirements-lock.txt. The API SDK needs a newer typing helper;
+# keep the renderer baseline lock unchanged and verify pixels separately.
 fastapi==0.115.12
 uvicorn==0.34.1
 anthropic==1.6.0
 keyring==25.7.0
+typing_extensions==4.16.0

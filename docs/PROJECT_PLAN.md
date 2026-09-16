@@ -135,7 +135,12 @@ workspace format as manual mode.
 - Add recent projects, duplicate project, presets, search, and filters.
 - Add safe output versioning instead of silent overwrite.
 - Add environment diagnostics and an exportable diagnostic report.
-- Package and test one-click launch on Windows.
+- [x] Package the one-click Windows installer/launcher; verify a clean virtual
+  environment resolves both pinned install steps, the real Anthropic SDK
+  initializes without a network call, Windows Credential Manager is selected,
+  `pip check` passes, and the renderer baseline still passes in that venv.
+- [ ] Test the full double-click installation and launch on a fresh Windows
+  account, including a real provider call only with the user's own key.
 - Add end-to-end tests for new, interrupted, resumed, failed, and completed runs.
 
 Exit gate: routine book production no longer requires development tools.
