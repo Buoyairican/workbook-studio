@@ -1,0 +1,5 @@
+node_modules/
+book/
+out/
+__pycache__/
+*.pyc

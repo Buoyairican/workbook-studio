@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "lucide-static": "^1.43.0",
+    "svgo": "^4.1.0"
+  }
+}
