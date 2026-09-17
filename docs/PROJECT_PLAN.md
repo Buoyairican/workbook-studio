@@ -132,6 +132,9 @@ workspace format as manual mode.
 
 ### M4 — Daily-use reliability
 
+- [x] Add a recoverable overflow workflow: map failed content pages to saved
+  JSON batches, validate and version revised batches, and retry PDF creation
+  without overwriting earlier output. Browser-test the full manual repair path.
 - Add recent projects, duplicate project, presets, search, and filters.
 - Add safe output versioning instead of silent overwrite.
 - Add environment diagnostics and an exportable diagnostic report.

@@ -25,6 +25,14 @@ same book. The key stays in Windows Credential Manager, while prompts are sent
 to Anthropic and may incur provider charges. The key is never saved in a book
 project.
 
+If a content page is still too full during PDF layout, Studio identifies its
+workbook page number, content batch, and exact saved JSON filename. Open that
+batch in the PDF step, shorten or simplify the affected page's JSON (or copy
+the repair request into ChatGPT), and choose **Check & save revised JSON**.
+Studio validates the whole batch, preserves the previous answer in a versioned
+repair copy, and lets you try the PDF again without starting the book over.
+Front-matter overflow is identified separately; it is not a content batch.
+
 See [Extending Workbook Studio](docs/EXTENDING.md) for the versioned
 category/style registration contract. New custom block implementations still
 require a code-reviewed category version and tests; they are not editable in

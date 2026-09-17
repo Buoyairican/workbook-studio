@@ -70,7 +70,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.exception_handler(StudioError)
     async def studio_error(request: Request, exc: StudioError):
         status = 404 if exc.code == "project_not_found" else 400
-        if exc.code in ("already_accepted", "stage_locked"):
+        if exc.code in ("already_accepted", "stage_locked", "repair_busy", "stale_repair"):
             status = 409
         return JSONResponse(status_code=status, content={"error": exc.as_dict()})
 
@@ -85,7 +85,8 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 return JSONResponse(status_code=403, content={"error": "Use the Studio window to make changes."})
             if request.headers.get("x-studio-token") != token:
                 return JSONResponse(status_code=403, content={"error": "Reload Studio and try again."})
-            if request.url.path.endswith("/answers") or "/answers/" in request.url.path:
+            if (request.url.path.endswith("/answers") or "/answers/" in request.url.path
+                    or "/repair/batches/" in request.url.path):
                 try:
                     if int(request.headers.get("content-length", "0")) > 16_000_000:
                         return JSONResponse(status_code=413, content={"error": "The answer is too large."})
@@ -179,6 +180,50 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         return _snapshot_data(service.accept_response(
             project_id, stage, body["text"], batch_number=batch_number,
         ))
+
+    @app.get("/api/projects/{project_id}/repair")
+    def repair_report(project_id: str):
+        return JSONResponse(
+            {"repair": service.overflow_repair(project_id)},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/projects/{project_id}/repair/batches/{batch_number}")
+    def repair_batch(project_id: str, batch_number: int):
+        return JSONResponse(
+            service.repair_batch(project_id, batch_number),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/projects/{project_id}/repair/batches/{batch_number}")
+    async def revise_repair_batch(project_id: str, batch_number: int,
+                                  request: Request):
+        if len(await request.body()) > 16_000_000:
+            raise HTTPException(status_code=413, detail="The revised JSON is too large.")
+        try:
+            body = await request.json()
+        except ValueError:
+            raise StudioError(
+                "invalid_repair_request", "Paste one complete JSON batch and try again.",
+            ) from None
+        if (not isinstance(body, dict) or not isinstance(body.get("text"), str)
+                or not isinstance(body.get("expected_sha256"), str)):
+            raise StudioError(
+                "invalid_repair_request", "Paste one complete JSON batch and try again.",
+            )
+        with job_lock:
+            if any(job["project_id"] == project_id and job["state"] in (
+                "queued", "running",
+            ) for job in jobs.values()):
+                raise StudioError(
+                    "repair_busy", "Wait for the current job to finish before revising pages.",
+                )
+            report = service.revise_overflow_batch(
+                project_id, batch_number, body["text"], body["expected_sha256"],
+            )
+        return JSONResponse(
+            {"repair": report}, headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/api/projects/{project_id}/build")
     def start_build(project_id: str):

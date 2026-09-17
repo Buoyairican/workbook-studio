@@ -1,9 +1,12 @@
 const state = {
   token: '', projects: [], current: null, openStage: null, batch: 1, job: null,
   generationJob: null, generationPolling: false, generationProgress: null,
-  generationNotice: '', keyConfigured: null, keyStatusError: '', definitions: null
+  generationNotice: '', keyConfigured: null, keyStatusError: '', definitions: null,
+  repair: null, repairError: '', repairBatch: null, repairDraft: '',
+  repairNotice: '', repairFormError: '', buildNotice: ''
 };
 const draftKey = (name, batch=state.batch) => `studio-draft-${state.current?.id}-${name}-${name === 'content' ? batch : 0}`;
+const repairDraftKey = (projectId, batch, sha256) => `studio-repair-draft-${projectId}-${batch}-${sha256}`;
 const $ = (selector) => document.querySelector(selector);
 const safe = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const titleFor = {details:'Book details', blocks:'Choose content blocks', plan:'Plan the pages', intro:'Write the introduction', content:'Fill the content pages', build:'Make the print PDF'};
@@ -118,7 +121,7 @@ function stageCard(stage, index, managed) {
   return `<section class="stage-card ${stage.state} ${open ? 'open' : ''}" id="stage-${stage.stage}">
     <button class="stage-head" type="button" ${expandable ? `data-stage="${stage.stage}"` : 'disabled'}>
       <span class="step-number">${stage.state === 'complete' ? '✓' : index + 1}</span><span class="stage-text"><strong>${titleFor[stage.stage]}</strong><small>${safe(stage.message || (stage.state === 'locked' ? 'Finish the earlier steps first.' : helpFor[stage.stage] || 'Saved with this book.'))}</small></span><span class="pill">${stateLabel(stage)}</span>${expandable ? '<span class="stage-chevron">›</span>' : ''}</button>
-    ${expandable ? `<div class="stage-body" id="body-${stage.stage}">${stage.state === 'error' ? `<div class="notice notice-error">${safe(stage.message)}\nThis saved file cannot be overwritten automatically.</div>` : ''}${stage.stage === 'build' ? buildBody(stage) : answerBody(stage)}</div>` : ''}
+    ${expandable ? `<div class="stage-body" id="body-${stage.stage}">${stage.state === 'error' && stage.stage !== 'build' ? `<div class="notice notice-error">${safe(stage.message)}\nThis saved file cannot be overwritten automatically.</div>` : ''}${stage.stage === 'build' ? buildBody(stage) : answerBody(stage)}</div>` : ''}
     </section>`;
 }
 
@@ -144,11 +147,149 @@ function answerBody(stage) {
 function buildBody(stage) {
   const running = !!state.job || (!!state.generationJob && state.generationJob.projectId === state.current.id);
   return `<div class="instruction"><strong>Final quality check</strong>Studio rechecks all JSON, fits the layout, exports a PDF, and checks the page count, trim, fonts, and print margins. It keeps previous PDFs safe.</div>
-    <button class="button button-primary" id="start-build" type="button" ${running || stage.state === 'locked' ? 'disabled' : ''}>${running ? 'Building…' : projectPdfLabel()}</button>
+    ${repairBody(running)}
+    <button class="button button-primary" id="${state.repair ? 'retry-pdf' : 'start-build'}" type="button" ${running || stage.state === 'locked' ? 'disabled' : ''}>${running ? 'Building…' : state.repair ? 'Try PDF again' : projectPdfLabel()}</button>
     <div id="build-progress" class="${state.job ? '' : 'hidden'}"><div class="progress-track"><div class="progress-fill" id="progress-fill" style="width:8%"></div></div><p id="progress-message">Preparing the build…</p></div>
-    <div class="notice notice-error hidden" id="error-build" role="alert"></div>`;
+    <div class="notice notice-error ${state.buildNotice ? '' : 'hidden'}" id="error-build" role="alert">${safe(state.buildNotice)}</div>`;
 }
 function projectPdfLabel(){ return state.current?.latest_pdf ? 'Make a new PDF version' : 'Make print-ready PDF'; }
+function buildButton(){ return $('#retry-pdf') || $('#start-build'); }
+
+async function fetchRepair(projectId) {
+  if (state.current?.id !== projectId || !state.current.managed) return;
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(projectId)}/repair`);
+    if (state.current?.id !== projectId) return;
+    state.repair = data.repair || null;
+    state.repairError = '';
+    if (!state.repair || !state.repair.batches?.some((item) => item.number === state.repairBatch?.batch_number)) {
+      state.repairBatch = null;
+      state.repairDraft = '';
+      state.repairFormError = '';
+    }
+  } catch (error) {
+    if (state.current?.id !== projectId) return;
+    state.repair = null;
+    state.repairBatch = null;
+    state.repairDraft = '';
+    state.repairError = `Could not check whether any pages need revision. Refresh this project to try again. ${error.message}`;
+  }
+}
+
+function showRepairError(message) {
+  state.repairFormError = message;
+  const element = $('#repair-error');
+  if (element) { element.textContent = message; element.classList.remove('hidden'); }
+  else toast(message);
+}
+
+async function loadRepairBatch(number, {afterSave=false}={}) {
+  const project = state.current;
+  if (!project?.managed || !state.repair?.batches?.some((item) => item.number === number)) return;
+  if (!afterSave && state.repairBatch?.batch_number === number) { $('#repair-json')?.focus(); return; }
+  if (!afterSave && state.repairBatch && state.repairDraft !== state.repairBatch.text &&
+      !confirm('Switch batches with unsaved changes? Your draft will remain in this browser session, but is not saved to the book.')) return;
+  state.repairFormError = '';
+  try {
+    const data = await api(`/api/projects/${encodeURIComponent(project.id)}/repair/batches/${number}`);
+    if (state.current?.id !== project.id) return;
+    let draft = data.text;
+    try { draft = sessionStorage.getItem(repairDraftKey(project.id, number, data.sha256)) ?? data.text; } catch {}
+    state.repairBatch = data;
+    state.repairDraft = draft;
+    state.openStage = 'build';
+    renderProject();
+    $('#repair-json')?.focus();
+  } catch (error) {
+    if (state.current?.id !== project.id) return;
+    if (afterSave) { state.repairBatch = null; state.repairDraft = ''; }
+    state.repairFormError = error.message;
+    renderProject();
+  }
+}
+
+async function copyRepairPrompt() {
+  const batch = state.repairBatch;
+  if (!batch) return;
+  const affected = (state.repair?.pages || []).filter((page) => (batch.pages || []).includes(page));
+  const pages = affected.length ? affected : (batch.pages || []);
+  const locations = repairLocations(batch);
+  const correction = `This saved workbook batch passed JSON checks, but workbook/content page${pages.length === 1 ? '' : 's'} ${pageList(pages)} overflow the printable area.${locations.length ? ` In the JSON, ${locations.join('; ')}.` : ''} Shorten the content on those pages so it fits. Preserve the structure, page numbers, block types, and every other page unchanged. Return the COMPLETE corrected JSON for this batch only, with no markdown or prose.\n\nSaved batch JSON:\n${$('#repair-json')?.value || state.repairDraft}`;
+  try { await navigator.clipboard.writeText(correction); toast('Correction prompt copied. Paste it into ChatGPT.'); }
+  catch { showRepairError('Clipboard access failed. Select and copy the JSON, then ask ChatGPT to shorten the overflowing pages.'); }
+}
+
+async function saveRepairBatch() {
+  const project = state.current;
+  const batch = state.repairBatch;
+  const textarea = $('#repair-json');
+  const button = $('#save-repair');
+  if (!project || !batch || !textarea || !button) return;
+  const text = textarea.value;
+  if (!text.trim()) { showRepairError('Paste the complete revised batch JSON first.'); return; }
+  button.disabled = true;
+  button.textContent = 'Checking…';
+  state.repairFormError = '';
+  try {
+    const result = await api(`/api/projects/${encodeURIComponent(project.id)}/repair/batches/${batch.batch_number}`, {
+      method:'POST', body:JSON.stringify({text, expected_sha256:batch.sha256})
+    });
+    if (state.current?.id !== project.id) return;
+    try { sessionStorage.removeItem(repairDraftKey(project.id, batch.batch_number, batch.sha256)); } catch {}
+    state.repair = result.repair || null;
+    state.repairNotice = `Revised batch ${batch.batch_number} saved. Click Try PDF again to check the new layout.`;
+    state.buildNotice = '';
+    await refreshProjects(project.id);
+    if (state.repair?.batches?.some((item) => item.number === batch.batch_number)) {
+      await loadRepairBatch(batch.batch_number, {afterSave:true});
+    } else {
+      state.repairBatch = null;
+      state.repairDraft = '';
+      renderProject();
+    }
+  } catch (error) {
+    showRepairError(error.message);
+    button.disabled = false;
+    button.textContent = 'Check & save revised JSON';
+  }
+}
+
+function pageList(pages) {
+  return Array.isArray(pages) && pages.length ? pages.join(', ') : '—';
+}
+
+function repairLocations(batch) {
+  try {
+    const pages = JSON.parse(batch.text).pages;
+    if (!Array.isArray(pages)) return [];
+    return (batch.pages || []).map((page) => {
+      const index = pages.findIndex((item) => item.page === page);
+      return index < 0 ? null : `workbook/content page ${page} is pages[${index}]`;
+    }).filter(Boolean);
+  } catch { return []; }
+}
+
+function repairBody(running) {
+  const report = state.repair;
+  if (!report) return state.repairError ? `<div class="notice notice-error" role="alert">${safe(state.repairError)}</div>` : '';
+  const batches = Array.isArray(report.batches) ? report.batches : [];
+  const affected = Array.isArray(report.pages) ? report.pages : [];
+  const front = Array.isArray(report.front_pages) ? report.front_pages : [];
+  const locations = state.repairBatch ? repairLocations(state.repairBatch) : [];
+  const editor = state.repairBatch && batches.some((item) => item.number === state.repairBatch.batch_number)
+    ? `<div class="repair-editor"><h4>Revise batch ${state.repairBatch.batch_number}</h4><p>This is the complete saved JSON for <code>${safe(state.repairBatch.path)}</code>. Shorten the overflowing workbook/content pages, keep other pages unchanged, then save the complete JSON.</p>
+       ${locations.length ? `<p class="repair-locations">Exact JSON location: <code>${safe(locations.join('; '))}</code>. Search for that page number or position in the editor below.</p>` : ''}
+       <label class="editor-label" for="repair-json">Saved batch JSON</label><textarea class="answer-box repair-json" id="repair-json" spellcheck="false"></textarea>
+       <div class="button-row"><button class="button button-small" id="copy-repair-prompt" type="button">Copy correction prompt for ChatGPT</button><a class="button button-small button-link" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT ↗</a><button class="button button-primary button-small" id="save-repair" type="button" ${running ? 'disabled' : ''}>Check &amp; save revised JSON</button></div>
+       <div class="notice notice-error ${state.repairFormError ? '' : 'hidden'}" id="repair-error" role="alert">${safe(state.repairFormError)}</div></div>` : '';
+  return `<section class="repair-panel" id="repair-panel" aria-label="Fix overflowing pages"><span class="eyebrow">LAYOUT NEEDS A REVISION</span><h3>Shorten the pages that overflow</h3>
+    <p>These are <strong>workbook/content page numbers</strong> in the saved JSON, not physical PDF page numbers: <strong>${safe(pageList(affected))}</strong>. Choose a batch below to edit its complete saved JSON. Studio keeps the previous version recoverable.</p>
+    ${batches.length ? `<div class="repair-batches">${batches.map((item) => `<div class="repair-batch"><div><strong>Batch ${safe(item.number)}</strong><span>Workbook/content page${item.pages?.length === 1 ? '' : 's'} ${safe(pageList(item.pages))}${item.revised ? ' · Revised' : ''}</span><code>${safe(item.path)}</code></div><button class="button button-small" data-repair-batch="${safe(item.number)}" type="button" ${running ? 'disabled' : ''}>${state.repairBatch?.batch_number === item.number ? 'Continue editing' : 'Edit this batch'}</button></div>`).join('')}</div>` : ''}
+    ${front.length ? `<div class="notice notice-info">Front-matter page ID${front.length === 1 ? '' : 's'} ${safe(pageList(front))} also overflow. Those pages are not in a content batch; changing a batch will not fix them. Keep your project and ask for help with the front-matter layout.</div>` : ''}
+    ${state.repairFormError && !editor ? `<div class="notice notice-error" role="alert">${safe(state.repairFormError)}</div>` : ''}
+    ${state.repairNotice ? `<div class="notice notice-success" role="status">${safe(state.repairNotice)}</div>` : ''}
+    ${editor}<p class="repair-retry-help">After saving a revision, click <strong>Try PDF again</strong> below. If more pages still overflow, Studio will show their batches again.</p></section>`;
+}
 
 function toggleStage(name) {
   state.openStage = state.openStage === name ? null : name;
@@ -161,9 +302,24 @@ async function hydrateStage(name) {
   const promptElement = $('#prompt-' + name);
   const stage = project.stages.find((item) => item.stage === name);
   if (!stage || !$('#body-' + name)) return;
-  if (name === 'build') { $('#start-build')?.addEventListener('click', () => {
-    if (project.generation_mode === 'api') startGeneration('build'); else startBuild();
-  }); if (state.job) pollJob(state.job); return; }
+  if (name === 'build') {
+    ($('#retry-pdf') || $('#start-build'))?.addEventListener('click', () => {
+      if (project.generation_mode === 'api') startGeneration('build'); else startBuild();
+    });
+    document.querySelectorAll('[data-repair-batch]').forEach((button) => button.addEventListener('click', () => loadRepairBatch(Number(button.dataset.repairBatch))));
+    const editor = $('#repair-json');
+    if (editor && state.repairBatch) {
+      editor.value = state.repairDraft;
+      editor.addEventListener('input', () => {
+        state.repairDraft = editor.value;
+        try { sessionStorage.setItem(repairDraftKey(project.id, state.repairBatch.batch_number, state.repairBatch.sha256), state.repairDraft); } catch {}
+      });
+      $('#copy-repair-prompt')?.addEventListener('click', copyRepairPrompt);
+      $('#save-repair')?.addEventListener('click', saveRepairBatch);
+    }
+    if (state.job) pollJob(state.job);
+    return;
+  }
   if (name === 'content') {
     document.querySelectorAll('[data-batch]').forEach((button) => button.addEventListener('click', () => {
       state.batch = Number(button.dataset.batch); renderProject();
@@ -211,6 +367,7 @@ function savePrompt(name) {
   link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); toast('Prompt saved.');
 }
 function showError(name, message) {
+  if (name === 'build') state.buildNotice = message;
   const element = $('#error-' + name); if (!element) return;
   element.textContent = message; element.classList.remove('hidden');
   if (name === 'build' || !$('#answer-' + name)?.value.trim()) return;
@@ -305,7 +462,7 @@ async function startGeneration(stage) {
   if (!project || !project.managed || project.generation_mode !== 'api' || state.generationJob) return;
   if (stage !== 'build' && !state.keyConfigured) { showKeyForm(); return; }
   const button = stage === 'all' ? $('#start-automatic') :
-    stage === 'build' ? $('#start-build') : document.querySelector(`[data-generate="${stage}"]`);
+    stage === 'build' ? buildButton() : document.querySelector(`[data-generate="${stage}"]`);
   if (button) button.disabled = true;
   state.generationNotice = '';
   try {
@@ -358,7 +515,11 @@ async function pollGenerationJob(jobId) {
       else if (job.state === 'error') state.generationNotice = generationErrorText(job);
       else state.generationNotice = 'Automatic generation stopped. Your accepted steps are saved; you can resume when ready.';
       await refreshProjects(projectId);
-      if (state.current?.id === projectId) renderProject();
+      await fetchRepair(projectId);
+      if (state.current?.id === projectId) {
+        if (state.repair) state.openStage = 'build';
+        renderProject();
+      }
     } else keepPolling = true;
   } catch (error) {
     if (error.status === 404) {
@@ -380,12 +541,20 @@ async function pollGenerationJob(jobId) {
 }
 
 async function startBuild() {
-  const project = state.current; const button = $('#start-build'); button.disabled = true;
+  const project = state.current; const button = buildButton(); if (!button) return;
+  button.disabled = true;
+  state.buildNotice = '';
+  const previousError = $('#error-build'); if (previousError) previousError.classList.add('hidden');
   try {
     const data = await api(`/api/projects/${encodeURIComponent(project.id)}/build`, {method:'POST'});
     state.job = data.job_id; sessionStorage.setItem('studio-job-' + project.id, state.job);
     $('#build-progress').classList.remove('hidden'); pollJob(state.job);
-  } catch (error) { showError('build', error.message); button.disabled = false; }
+  } catch (error) {
+    await fetchRepair(project.id);
+    if (state.current?.id === project.id) {
+      state.openStage = 'build'; renderProject(); showError('build', error.message);
+    }
+  }
 }
 
 async function pollJob(jobId) {
@@ -400,10 +569,16 @@ async function pollJob(jobId) {
     if (job.state === 'complete' || job.state === 'error') {
       state.job = null; sessionStorage.removeItem('studio-job-' + job.project_id);
       if (job.state === 'error') {
-        showError('build', [job.error?.message, ...(job.error?.details || [])].filter(Boolean).join('\n'));
-        const button = $('#start-build'); if (button) { button.disabled = false; button.textContent = projectPdfLabel(); }
+        state.buildNotice = [job.error?.message, ...(job.error?.details || [])].filter(Boolean).join('\n');
+        await fetchRepair(job.project_id);
+        if (state.current?.id === job.project_id) { state.openStage = 'build'; renderProject(); }
       }
-      else { toast('Your print-ready PDF is ready.'); await refreshProjects(job.project_id); renderProject(); }
+      else {
+        state.buildNotice = ''; state.repairNotice = '';
+        await refreshProjects(job.project_id);
+        await fetchRepair(job.project_id);
+        if (state.current?.id === job.project_id) { toast('Your print-ready PDF is ready.'); renderProject(); }
+      }
     } else setTimeout(() => pollJob(jobId), 900);
   } catch (error) {
     if (error.status === 404) {
@@ -426,6 +601,13 @@ async function openProject(id) {
     state.openStage = null;
     state.generationNotice = '';
     state.generationProgress = null;
+    state.repair = null;
+    state.repairError = '';
+    state.repairBatch = null;
+    state.repairDraft = '';
+    state.repairNotice = '';
+    state.repairFormError = '';
+    state.buildNotice = '';
     const content = state.current.stages.find((stage) => stage.stage === 'content');
     state.batch = Array.from({length:content?.total || 0},(_,i)=>i+1).find(
       (number) => !(state.current.completed_batches || []).includes(number)
@@ -433,6 +615,8 @@ async function openProject(id) {
     const saved = sessionStorage.getItem('studio-job-' + id); state.job = saved || null;
     const generationSaved = sessionStorage.getItem('studio-generation-job-' + id);
     state.generationJob = generationSaved ? {id:generationSaved, projectId:id} : null;
+    await fetchRepair(id);
+    if (state.repair) state.openStage = 'build';
     renderProject();
     if (state.current.generation_mode === 'api') await loadKeyStatus();
     if (state.generationJob?.projectId === id) pollGenerationJob(state.generationJob.id);

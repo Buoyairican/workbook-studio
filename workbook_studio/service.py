@@ -150,15 +150,59 @@ class WorkbookService:
     def build_pdf(self, project: str | Path, progress=None):
         """Publish a versioned PDF only after all input and print checks pass."""
         from .build import build_pdf
+        from .repair import project_lock
 
         category = self._category_for_project(project)
         if category.runtime is not None:
             return category.runtime.build_pdf(self, project, progress=progress)
-        return build_pdf(ManagedStages(self, project), progress=progress)
+        stages = ManagedStages(self, project)
+        with project_lock(stages):
+            return build_pdf(stages, progress=progress)
 
     def latest_pdf(self, project: str | Path) -> Path | None:
         """Return only a verified PDF matching the current saved inputs."""
         return self.snapshot(project).latest_pdf
+
+    def overflow_repair(self, project: str | Path) -> dict | None:
+        """Return the current failed-fit diagnosis, if one exists."""
+        from .repair import load_report
+
+        category = self._category_for_project(project)
+        if category.runtime is not None:
+            raise StudioError(
+                "unsupported_repair", "This category does not support saved-batch repair yet.",
+                stage=Stage.BUILD,
+            )
+        return load_report(ManagedStages(self, project))
+
+    def repair_batch(self, project: str | Path, batch_number: int) -> dict:
+        """Open exactly one listed batch with its optimistic-lock checksum."""
+        from .repair import repair_batch
+
+        category = self._category_for_project(project)
+        if category.runtime is not None:
+            raise StudioError(
+                "unsupported_repair", "This category does not support saved-batch repair yet.",
+                stage=Stage.CONTENT,
+            )
+        return repair_batch(ManagedStages(self, project), batch_number)
+
+    def revise_overflow_batch(
+        self, project: str | Path, batch_number: int, text: str,
+        expected_sha256: str,
+    ) -> dict:
+        """Validate a complete batch and keep the exact prior version."""
+        from .repair import project_lock, revise_batch
+
+        category = self._category_for_project(project)
+        if category.runtime is not None:
+            raise StudioError(
+                "unsupported_repair", "This category does not support saved-batch repair yet.",
+                stage=Stage.CONTENT,
+            )
+        stages = ManagedStages(self, project)
+        with project_lock(stages):
+            return revise_batch(stages, batch_number, text, expected_sha256)
 
     def _validate_spec(self, spec: BookSpec) -> None:
         text_fields = (

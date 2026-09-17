@@ -156,9 +156,12 @@ def build_pdf(stages: ManagedStages, progress: Progress | None = None) -> BuildR
         with fit_stage.browser() as page:
             html, fit_report, fill_report = fit_stage.fit(book, page)
             if fit_report.unfitted:
+                from .repair import error_details, record_overflow
+
+                repair = record_overflow(stages, fit_report.unfitted, source_hashes)
                 raise StudioError(
                     "pages_do_not_fit", "Some pages still overflow the printable area.",
-                    details=(f"Pages: {fit_report.unfitted}",), stage=Stage.BUILD,
+                    details=error_details(repair), stage=Stage.BUILD,
                 )
             (temporary / "book.html").write_text(html, encoding="utf-8")
             report("pdf", "Creating the print PDF.")
@@ -252,6 +255,12 @@ def build_pdf(stages: ManagedStages, progress: Progress | None = None) -> BuildR
         )
     except (OSError, ValueError):
         warnings.append("The PDF is saved, but the progress log could not be updated.")
+    try:
+        from .repair import clear_report
+
+        clear_report(stages)
+    except (OSError, StudioError):
+        warnings.append("The PDF is saved, but an old overflow notice could not be cleared.")
     report("complete", "The print-ready PDF is ready.")
     return BuildResult(
         output_dir=target,
