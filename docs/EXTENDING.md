@@ -45,29 +45,38 @@ The example only shows the registration seam; a real style also needs print
 preflight and visual-fixture tests. Avoid loading remote fonts or assets into a
 print build.
 
-## Add a category or block type
+## Add a structured category or block type
 
-Create a new module in `workbook_studio/extensions` exporting a `CATEGORIES`
-tuple and, if needed, a `STYLES` tuple. A category definition supplies its
-label, exact version, engine ID/version, compatible styles, optional custom
-form fields, and a complete runtime adapter. The adapter methods are
-`validate_spec`, `create_project`, `snapshot`, `get_prompt`,
-`accept_response`, `validate_build`, `build_pdf`, and
-`generation_settings`; see `CategoryRuntime` in `definitions.py`. The common
-API/manual runner calls `get_prompt` and `accept_response` for every answer,
-so the adapter must validate JSON and semantics before saving a stage or batch.
-Use `service.studio_metadata(spec, project_id)` when creating metadata to pin
-the exact definition identities and fingerprints. Store accepted answers
-immediately, never overwrite an accepted answer, and publish PDFs under new
-versioned output directories.
+For a one-block-per-content-page workbook, use `BlockDefinition`,
+`BlockRegistry`, `StructuredRuntime`, and a `StructuredBook` style subclass.
+Keep the declarations and callbacks in one new module under
+`workbook_studio/extensions`, exporting `CATEGORIES` and `STYLES` tuples.
+The registry checks every block's schema, prompt contract, semantic validator,
+renderer, height budget, CSS, answer-key function, and mock example at startup
+for both supported page sizes. The runtime supplies manual prompts, validated
+JSON acceptance, resumable API stages, rendering, print preflight, and
+versioned PDF output without modifying `kidsbook`.
+
+The working test-only example is in `tests/test_structured_runtime.py`. It
+installs its category only in the test registry, not in the everyday form. Its
+two blocks, style, manual and fake-API flows, and real 24-page PDF build are
+covered by tests. To make a real category available in the UI, add its module
+to `workbook_studio/extensions` after supplying book-specific blocks, design,
+and visual fixtures. The local form discovers its category, compatible style,
+and any `FieldDefinition` inputs automatically.
+
+Categories with multi-block pages or other page models need their own complete
+`CategoryRuntime` adapter (`validate_spec`, `create_project`, `snapshot`,
+`get_prompt`, `accept_response`, `validate_build`, `build_pdf`,
+`generation_settings`, and `fingerprint`). The common manual/API runner still
+uses the same validated acceptance boundary. See `definitions.py` for the
+contract and `structured_runtime.py` for a concrete implementation.
 
 A new block type inside an existing category is a **new category version**,
-not a mutation of that category's old block set. Keep that block's prompt
-contract, JSON schema, semantic checks, renderer, sizing budget, CSS, answer
-logic, mock data, and tests together in that new extension module/package.
-The category runtime must verify that every declared block has all of those
-capabilities before offering it to the planner. The original category remains
-installed and unchanged for existing books.
+not a mutation of that category's old block set. Add its full
+`BlockDefinition` in that category's new versioned module. The original
+category remains installed and unchanged for existing books. Source and
+contract fingerprints make an unversioned edit fail closed for saved books.
 
 Run `python -B -m pytest -p no:cacheprovider -q`,
 `python -B scripts/snapshot_legacy.py check`, and

@@ -156,11 +156,15 @@ Exit gate: routine book production no longer requires development tools.
   fail-closed resolution, and a complete category workflow adapter seam.
 - [x] Prove a new style can register and render through the legacy category
   without changing its definition or output.
+- [x] Implement an isolated structured runtime and one-place block definitions;
+  prove a test-only category with two block types, custom style, manual and
+  fake-API flows, and a real preflight-verified 24-page PDF.
+- [x] Add startup consistency checks across each block's schema, prompt,
+  semantics, renderer, budget, answer key, CSS, and mock example.
 - [ ] Provide a production-ready second category or version with its own
-  contained block registry, prompts, schemas, budget, renderer, answer logic,
-  and full PDF integration test.
-- [ ] Add startup consistency checks across every block capability in that
-  new category, not only registry-level identity/compatibility checks.
+  book-specific design, content contracts, sample content, and visual fixture.
+  This requires a decision about the next real book type; the test category is
+  deliberately not listed in the everyday interface.
 
 Exit gate: a new definition cannot change legacy resolution or output, and a new
 category/style/block is discovered without editing unrelated registries.

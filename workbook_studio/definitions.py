@@ -40,6 +40,7 @@ class CategoryRuntime(Protocol):
     def validate_build(self, service, project): ...
     def build_pdf(self, service, project, progress=None): ...
     def generation_settings(self, stage: Stage) -> tuple[str, int, float]: ...
+    def fingerprint(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -129,6 +130,7 @@ class DefinitionRegistry:
                 required = (
                     "validate_spec", "create_project", "snapshot", "get_prompt", "accept_response",
                     "validate_build", "build_pdf", "generation_settings",
+                    "fingerprint",
                 )
                 if category.runtime is None or any(
                     not callable(getattr(category.runtime, name, None))
@@ -252,6 +254,10 @@ class DefinitionRegistry:
             "engine_version": category.engine_version,
             "compatible_styles": category.compatible_styles,
             "fields": [field.__dict__ for field in category.fields],
+            "runtime_fingerprint": (
+                category.runtime.fingerprint()
+                if category.runtime is not None else None
+            ),
         }
         style_manifest = {
             "id": style.id, "version": style.version,

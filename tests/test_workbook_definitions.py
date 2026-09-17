@@ -190,6 +190,9 @@ def test_custom_category_dispatches_all_workflow_operations(tmp_path):
         def generation_settings(self, stage):
             return ("custom-model", 100, 0.3)
 
+        def fingerprint(self):
+            return "test-runtime-v1"
+
     runtime = TestRuntime()
     category = CategoryDefinition(
         id="test-category", version=1, label="Test category",
