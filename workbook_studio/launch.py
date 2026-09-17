@@ -42,7 +42,7 @@ def main() -> None:
         app = create_app(projects)
         server = uvicorn.Server(uvicorn.Config(
             app, host="127.0.0.1", port=port, access_log=False,
-            log_level="warning", workers=1,
+            log_level="warning", workers=1, use_colors=False,
         ))
         app.state.stop_server = lambda: setattr(server, "should_exit", True)
         def open_when_ready() -> None:
