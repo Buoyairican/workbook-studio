@@ -1,29 +1,35 @@
 @echo off
 cd /d "%~dp0"
 echo Installing Workbook Studio on this PC...
-python -m venv .venv
-if errorlevel 1 (
-  py -3 -m venv .venv
-  if errorlevel 1 goto failed
+if not exist ".venv\Scripts\python.exe" (
+  python -m venv .venv
+  if errorlevel 1 (
+    py -3 -m venv .venv
+    if errorlevel 1 goto failed
+  )
 )
 .venv\Scripts\python.exe -c "import sys; sys.exit(sys.version_info < (3, 10))"
 if errorlevel 1 (
   echo Python 3.10 or newer is required.
   goto failed
 )
-.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+.venv\Scripts\python.exe -m pip install -r requirements-studio.txt
 if errorlevel 1 goto failed
-.venv\Scripts\python.exe -m pip install -r requirements-ui.txt
-if errorlevel 1 goto failed
-where npm >nul 2>&1
+call npm --version >nul 2>&1
 if errorlevel 1 (
   echo Node.js/npm is missing. Install Node.js, then run this installer again.
   goto failed
 )
 call npm install
 if errorlevel 1 goto failed
-.venv\Scripts\python.exe -m playwright install chromium
-if errorlevel 1 goto failed
+.venv\Scripts\python.exe -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()" >nul 2>&1
+if errorlevel 1 (
+  echo Installing Chromium for PDF generation...
+  .venv\Scripts\python.exe -m playwright install chromium
+  if errorlevel 1 goto failed
+  .venv\Scripts\python.exe -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); b.close(); p.stop()" >nul 2>&1
+  if errorlevel 1 goto failed
+)
 .venv\Scripts\python.exe scripts\prepare_icons.py
 if errorlevel 1 goto failed
 echo.

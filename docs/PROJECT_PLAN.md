@@ -136,9 +136,12 @@ workspace format as manual mode.
 - Add safe output versioning instead of silent overwrite.
 - Add environment diagnostics and an exportable diagnostic report.
 - [x] Package the one-click Windows installer/launcher; verify a clean virtual
-  environment resolves both pinned install steps, the real Anthropic SDK
+  environment resolves the combined Studio requirements, the real Anthropic SDK
   initializes without a network call, Windows Credential Manager is selected,
   `pip check` passes, and the renderer baseline still passes in that venv.
+- [x] Fix Windows reinstall behavior, Node CLI detection, icon preparation,
+  and deterministic icon-index line endings; rerun the complete installer
+  successfully on this PC.
 - [ ] Test the full double-click installation and launch on a fresh Windows
   account, including a real provider call only with the user's own key.
 - Add end-to-end tests for new, interrupted, resumed, failed, and completed runs.

@@ -20,6 +20,7 @@ Steps, in the order the spec requires:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -102,16 +103,17 @@ FORBIDDEN = re.compile(r"<(linearGradient|radialGradient|filter|image|text)\b", 
 
 
 def run_svgo(src_dir: Path, dst_dir: Path) -> bool:
-    if shutil.which("npx") is None:
+    npx = shutil.which("npx.cmd" if os.name == "nt" else "npx")
+    if npx is None:
         return False
     try:
         subprocess.run(
-            ["npx", "--no-install", "svgo", "--multipass", "-q",
+            [npx, "--no-install", "svgo", "--multipass", "-q",
              "-f", str(src_dir), "-o", str(dst_dir)],
             cwd=ROOT, check=True, capture_output=True, timeout=300,
         )
         return True
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print(f"  svgo unavailable or failed ({exc.__class__.__name__}); "
               f"continuing without it", file=sys.stderr)
         return False
@@ -171,8 +173,10 @@ def main() -> int:
     if LICENSE_SRC.exists():
         shutil.copy(LICENSE_SRC, OUT / "LUCIDE-LICENSE.txt")
 
-    (OUT / "index.json").write_text(
-        json.dumps(
+    # Keep the baseline manifest byte-identical on Windows and other hosts.
+    # Path.write_text() translates newlines to CRLF on Windows.
+    with (OUT / "index.json").open("w", encoding="utf-8", newline="\n") as output:
+        output.write(json.dumps(
             {
                 "license": "ISC",
                 "license_file": "LUCIDE-LICENSE.txt",
@@ -181,9 +185,7 @@ def main() -> int:
                 "icons": index,
             },
             indent=2,
-        ),
-        encoding="utf-8",
-    )
+        ))
     print(f"wrote {len(index)} icons to {OUT} (svgo={used_svgo})")
     return 0
 

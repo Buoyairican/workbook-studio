@@ -1,4 +1,4 @@
-# Install after requirements-lock.txt. The API SDK needs a newer typing helper;
+# Included by requirements-studio.txt. The API SDK needs a newer typing helper;
 # keep the renderer baseline lock unchanged and verify pixels separately.
 fastapi==0.115.12
 uvicorn==0.34.1
