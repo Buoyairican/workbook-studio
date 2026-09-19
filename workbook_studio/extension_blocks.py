@@ -49,6 +49,9 @@ class BlockDefinition:
     answer: Answer
     css: str
     mock_factory: MockFactory
+    # Declarative templates share callback source. Include their validated
+    # settings (and any pinned assets) in the owning registry fingerprint.
+    configuration_digest: str = ""
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -102,7 +105,11 @@ class _PassiveHtmlCheck(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in self._forbidden:
             raise ValueError(f"Active HTML tag is not allowed: {tag}")
-        for name, _ in attrs:
+        for name, value in attrs:
+            if (tag == "use" and name == "href" and isinstance(value, str)
+                    and re.fullmatch(r"#[A-Za-z][A-Za-z0-9_-]*", value)):
+                # Versioned icon sprites are local SVG fragments, never URLs.
+                continue
             if name.startswith("on") or name in self._url_attributes or name == "style":
                 raise ValueError(f"Dynamic HTML attribute is not allowed: {name}")
 
@@ -138,6 +145,10 @@ class BlockRegistry:
                 raise ValueError(f"block {item.id} has no prompt contract")
             if not isinstance(item.css, str) or not item.css.strip() or "</style" in item.css.lower():
                 raise ValueError(f"block {item.id} needs safe, nonempty CSS")
+            if (not isinstance(item.configuration_digest, str)
+                    or (item.configuration_digest and not re.fullmatch(
+                        r"[0-9a-f]{64}", item.configuration_digest))):
+                raise ValueError(f"block {item.id} has an invalid configuration digest")
             for name in ("renderer", "budget", "semantic_validator", "answer", "mock_factory"):
                 if not callable(getattr(item, name)):
                     raise ValueError(f"block {item.id} has no {name} capability")
@@ -212,14 +223,19 @@ class BlockRegistry:
                     "qualname": getattr(callback, "__qualname__", type(callback).__qualname__),
                     "source_sha256": source_hash,
                 })
-            records.append({
+            record = {
                 "id": item.id,
                 "order": item.order,
                 "schema": item.schema,
                 "prompt_contract": item.prompt_contract,
                 "css": item.css,
                 "callbacks": callbacks,
-            })
+            }
+            # Keep the prior digest for existing callback-defined categories.
+            # Guided definitions always provide this additional pin.
+            if item.configuration_digest:
+                record["configuration_digest"] = item.configuration_digest
+            records.append(record)
         try:
             manifest = json.dumps({"blocks": records, "supported_trims": self.supported_trims},
                                   sort_keys=True, separators=(",", ":"), allow_nan=False)

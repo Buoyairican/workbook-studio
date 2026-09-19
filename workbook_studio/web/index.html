@@ -12,6 +12,7 @@
     <aside class="sidebar">
       <div class="brand"><div class="brand-mark">W</div><div><strong>Workbook Studio</strong><span>Local production desk</span></div></div>
       <button id="new-book" class="button button-primary button-wide" type="button">+ New workbook</button>
+      <button id="open-library" class="button button-wide library-nav" type="button">◇ Guided Library</button>
       <div class="side-heading">Your books <span id="book-count">0</span></div>
       <nav id="project-list" aria-label="Your workbooks"></nav>
       <div class="sidebar-foot"><span class="local-dot"></span> Private to this PC<br><small>Books are saved as you finish each step.</small><button id="quit-studio" class="quit-button" type="button">Quit Studio</button></div>
@@ -47,6 +48,14 @@
       <p class="credential-note">The key is stored in Windows Credential Manager, not in your book files. Automatic requests send your book prompts to Anthropic and may incur charges from the provider. You can still use the manual ChatGPT copy-and-paste steps at any time.</p>
       <div id="key-error" class="notice notice-error hidden" role="alert"></div>
       <div class="modal-actions"><button id="cancel-key-dialog" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Save key on this PC</button></div>
+    </form>
+  </dialog>
+  <dialog id="fork-dialog" class="modal key-modal">
+    <form id="fork-form">
+      <div class="modal-head"><div><span class="eyebrow">SAFE BOOK CHANGE</span><h2>Fork this workbook</h2><p>The existing book, its JSON, and its PDFs stay unchanged. The copy starts fresh with the selected book format.</p></div><button id="close-fork-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
+      <label class="field field-wide">New book category<select id="fork-category" required></select></label>
+      <div id="fork-error" class="notice notice-error hidden" role="alert"></div>
+      <div class="modal-actions"><button id="cancel-fork-dialog" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Create protected copy</button></div>
     </form>
   </dialog>
   <div id="toast" class="toast hidden" role="status"></div>

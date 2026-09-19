@@ -572,6 +572,8 @@ class StructuredRuntime:
                 preflight.notes = [n for n in preflight.notes if "margin scan sampled" not in n] + notes
             if (not preflight.ok or preflight.pages != readiness.physical_pages
                     or not 24 <= preflight.pages <= 828
+                    or (getattr(self, "strict_fonts", False)
+                        and bool(preflight.unexpected_fonts))
                     or any("margin scan skipped" in n for n in preflight.notes)):
                 raise StudioError("preflight_failed", "The PDF did not pass all print checks.",
                                   details=(preflight.summary(),), stage=Stage.BUILD)

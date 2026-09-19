@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.concurrency import run_in_threadpool
 
 from .models import BookSpec, ProjectSnapshot, StudioError
 from .generation import AnthropicProvider, WindowsCredentialStore, run_generation
@@ -86,10 +87,12 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             if request.headers.get("x-studio-token") != token:
                 return JSONResponse(status_code=403, content={"error": "Reload Studio and try again."})
             if (request.url.path.endswith("/answers") or "/answers/" in request.url.path
-                    or "/repair/batches/" in request.url.path):
+                    or "/repair/batches/" in request.url.path
+                    or request.url.path.startswith("/api/library/")):
                 try:
-                    if int(request.headers.get("content-length", "0")) > 16_000_000:
-                        return JSONResponse(status_code=413, content={"error": "The answer is too large."})
+                    limit = 1_000_000 if request.url.path.startswith("/api/library/") else 16_000_000
+                    if int(request.headers.get("content-length", "0")) > limit:
+                        return JSONResponse(status_code=413, content={"error": "The request is too large."})
                 except ValueError:
                     return JSONResponse(status_code=400, content={"error": "Invalid request size."})
         return await call_next(request)
@@ -112,7 +115,76 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.get("/api/definitions")
     def definitions():
-        return service.registry.public_catalog()
+        return service.public_definitions()
+
+    @app.get("/api/library")
+    def library():
+        if service.guided_manager is None:
+            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
+        return JSONResponse(service.guided_manager.catalog(),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/library/{kind}")
+    async def publish_library_definition(kind: str, request: Request):
+        kind = {"icons": "icon", "blocks": "block", "categories": "category"}.get(kind, kind)
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
+        if len(await request.body()) > 1_000_000:
+            raise HTTPException(status_code=413, detail="The definition is too large.")
+        try:
+            body = await request.json()
+        except ValueError:
+            raise StudioError("invalid_library_definition", "Check the definition and try again.") from None
+        if (not isinstance(body, dict) or set(body) != {"id", "label", "spec"}
+                or not isinstance(body["id"], str)
+                or not isinstance(body["label"], str)
+                or not isinstance(body["spec"], dict)):
+            raise StudioError("invalid_library_definition", "Complete every required definition field.")
+        try:
+            record = await run_in_threadpool(
+                manager.publish, kind, body["id"], body["label"], body["spec"],
+            )
+        except (ValueError, TypeError) as exc:
+            raise StudioError("invalid_library_definition", "This definition needs correction.",
+                              details=(str(exc),)) from None
+        service.reload_guided_registry()
+        return JSONResponse(record, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/library/{kind}/{definition_id}/{version}/enabled")
+    async def set_library_enabled(kind: str, definition_id: str, version: int,
+                                  request: Request):
+        kind = {"icons": "icon", "blocks": "block", "categories": "category"}.get(kind, kind)
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
+        if len(await request.body()) > 256:
+            raise HTTPException(status_code=413, detail="The setting is too large.")
+        try:
+            body = await request.json()
+        except ValueError:
+            raise StudioError("invalid_library_state", "Choose enabled or disabled.") from None
+        if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+            raise StudioError("invalid_library_state", "Choose enabled or disabled.")
+        try:
+            record = await run_in_threadpool(
+                manager.set_enabled, kind, definition_id, version, body["enabled"],
+            )
+        except (ValueError, TypeError) as exc:
+            raise StudioError("invalid_library_definition", "This definition needs correction.",
+                              details=(str(exc),)) from None
+        service.reload_guided_registry()
+        return JSONResponse(record, headers={"Cache-Control": "no-store"})
+
+    @app.delete("/api/library/{kind}/{definition_id}/{version}")
+    def delete_library_definition(kind: str, definition_id: str, version: int):
+        kind = {"icons": "icon", "blocks": "block", "categories": "category"}.get(kind, kind)
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
+        deleted = manager.delete(kind, definition_id, version)
+        service.reload_guided_registry()
+        return {"deleted": deleted}
 
     @app.get("/api/settings/anthropic-key")
     def key_status():
@@ -159,6 +231,22 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.get("/api/projects/{project_id}")
     def project(project_id: str):
         return _snapshot_data(service.snapshot(project_id))
+
+    @app.post("/api/projects/{project_id}/fork")
+    async def fork_project(project_id: str, request: Request):
+        if len(await request.body()) > 4096:
+            raise HTTPException(status_code=413, detail="The book choice is too large.")
+        try:
+            body = await request.json()
+        except ValueError:
+            raise StudioError("invalid_book_details", "Choose a category for the new version.") from None
+        if (not isinstance(body, dict) or set(body) != {"category_id", "category_version"}
+                or not isinstance(body["category_id"], str)
+                or type(body["category_version"]) is not int):
+            raise StudioError("invalid_book_details", "Choose a category for the new version.")
+        return _snapshot_data(service.fork_project(
+            project_id, body["category_id"], body["category_version"],
+        ))
 
     @app.get("/api/projects/{project_id}/prompts/{stage}")
     def prompt(project_id: str, stage: str, batch_number: int | None = None):

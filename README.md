@@ -33,17 +33,28 @@ Studio validates the whole batch, preserves the previous answer in a versioned
 repair copy, and lets you try the PDF again without starting the book over.
 Front-matter overflow is identified separately; it is not a content batch.
 
-See [Extending Workbook Studio](docs/EXTENDING.md) for the versioned
-category/style registration contract. New custom block implementations still
-require a code-reviewed category version and tests; they are not editable in
-the graphical interface yet.
+Open **Guided Library** to create versioned icons, blocks, and whole-book
+categories without editing code. Create optional icons first, then blocks,
+then a category. **Validate, test & activate** checks each definition before
+publishing an immutable version. Enabled, currently proved categories appear
+in the New Workbook form. Disabling hides a version from new designs without
+changing existing books; removal is refused while a category or book still
+depends on it. **Fork with another category** creates a new project and
+regenerates its plan and content while leaving the source book unchanged.
+
+The guided block designer is deliberately constrained to exactly three
+reviewed, one-block-per-page templates: Writing practice, Multiple choice, and
+Count icons. It does not accept arbitrary prompts, layouts, HTML, CSS,
+JavaScript, or Python. New puzzle mechanics and custom renderers still require
+a code-reviewed Python extension and tests. See
+[Extending Workbook Studio](docs/EXTENDING.md) for both paths.
 
 For convenience, right-click the launcher and choose **Create shortcut**; you
 can move that shortcut to your desktop. Initial installation may take several
 minutes. Routine use does not require a command line or code editor.
 
-Generates print-ready 6×9in PDF workbooks for children aged 4–12, sized for
-Amazon KDP, from one line of input.
+Generates print-ready 6×9in or 8.5×11in PDF workbooks for children aged 4–12,
+sized for Amazon KDP, from structured book details.
 
 No language model in this pipeline writes HTML, CSS or SVG. Models produce
 structured JSON; a deterministic Python renderer owns every tag and every
@@ -152,12 +163,13 @@ JSON the renderer draws. Three things follow:
 
 ## What is enforced in code
 
-Page geometry, margins, grayscale palette, `em`-only typography below one
-`in`-anchored root, two blocks per page, no page numbers anywhere, blank
-answer space after every question, icons bounded in absolute inches, book
-structure, copyright text, single self-contained HTML output, and the
-no-adjacent-repeat block rule. None of it costs a token, and none of it can be
-violated by model output.
+For `legacy-workbook@1`, page geometry, margins, grayscale palette, `em`-only
+typography below one `in`-anchored root, two blocks per page, no page numbers,
+blank answer space, bounded icons, book structure, copyright text, one
+self-contained HTML output, and the no-adjacent-repeat rule are enforced in
+code. Guided Library categories use a separate one-block-per-content-page
+runtime with exact version pins, reviewed templates, and no missing-icon
+fallback. These rules do not cost tokens and cannot be changed by model output.
 
 ## Deviations from the original prompt document
 
@@ -237,11 +249,10 @@ What changed:
 `tests/test_answerable.py` reproduces each printed page and asserts the
 pipeline now rejects it.
 
-## Licensing of what ends up in the PDF
+## Licensing of the built-in legacy assets
 
-Everything the interior draws is redistributable and sellable. Nothing here
-needs a commercial licence bought, and nothing needs attribution printed in
-the book itself.
+The built-in legacy assets below are redistributable and sellable. They do not
+need a separate commercial licence bought for each book.
 
 | Asset | Licence | What it allows |
 |---|---|---|
@@ -249,6 +260,12 @@ the book itself.
 | Lucide icons (`assets/icons/*.svg`) | ISC (`LUCIDE-LICENSE.txt`) | Use, modify, redistribute, commercially. The copyright line must stay in the repo — it does not have to appear in the book |
 
 Keep both licence files in the repo. That is the whole obligation.
+
+Uploaded Guided Library icons are separate. Studio accepts only a fixed list
+of license identifiers and prints supplied license, attribution, and source
+metadata on the copyright page, but it cannot establish ownership or legal
+permission. You remain responsible for having the right to use and sell every
+uploaded icon. CC-BY and CC-BY-SA entries require attribution.
 
 The one thing to guard is **font substitution**. Comic Neue covers Latin-1 and
 common punctuation and nothing else. A star, a heart or a `→` in any text
@@ -296,4 +313,5 @@ a dotted one.
 
 Interior font: Comic Neue, SIL OFL 1.1 (`assets/fonts/ComicNeue-OFL.txt`).
 Icons: Lucide, ISC (`assets/icons/LUCIDE-LICENSE.txt`); the notice is printed
-on the copyright page of every generated book.
+on the copyright page of every legacy book. Uploaded Guided Library icon
+licenses are user-supplied claims and remain the uploader's responsibility.

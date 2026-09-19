@@ -3,7 +3,9 @@ const state = {
   generationJob: null, generationPolling: false, generationProgress: null,
   generationNotice: '', keyConfigured: null, keyStatusError: '', definitions: null,
   repair: null, repairError: '', repairBatch: null, repairDraft: '',
-  repairNotice: '', repairFormError: '', buildNotice: ''
+  repairNotice: '', repairFormError: '', buildNotice: '',
+  libraryOpen: false, library: null, libraryTab: 'icons', libraryError: '',
+  libraryNotice: '', libraryDrafts: {icons:null, blocks:null, categories:null}
 };
 const draftKey = (name, batch=state.batch) => `studio-draft-${state.current?.id}-${name}-${name === 'content' ? batch : 0}`;
 const repairDraftKey = (projectId, batch, sha256) => `studio-repair-draft-${projectId}-${batch}-${sha256}`;
@@ -49,6 +51,7 @@ function renderSidebar() {
       <strong>${safe(project.title)}</strong><span>${project.managed ? (project.latest_pdf ? 'PDF ready' : 'In progress') : 'Existing book · read-only'}</span>
     </button>`).join('');
   document.querySelectorAll('[data-project]').forEach((button) => button.addEventListener('click', () => openProject(button.dataset.project)));
+  $('#open-library').classList.toggle('active', state.libraryOpen);
 }
 
 function welcome() {
@@ -92,17 +95,21 @@ function automaticPanel(project) {
 }
 
 function renderProject() {
+  // Background book jobs may finish while someone is editing a definition.
+  // Never replace that unsaved form with a project refresh.
+  if (state.libraryOpen) return;
   const project = state.current;
   if (!project) { welcome(); return; }
   const stages = project.stages;
   const content = stages.find((stage) => stage.stage === 'content');
   const completed = stages.filter((stage) => stage.state === 'complete').length;
   const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified, versioned copy is saved on this PC. A new build never replaces an older one.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
-  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions"><button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
+  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions">${project.managed ? '<button class="button" id="fork-book" type="button">Fork with another category</button>' : ''}<button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
     <div class="summary-grid"><div class="summary-item"><span>Author</span><strong>${safe(project.author || '—')}</strong></div><div class="summary-item"><span>Generation</span><strong>${project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book'}</strong></div><div class="summary-item"><span>Stages done</span><strong>${completed} of ${stages.length}</strong></div><div class="summary-item"><span>Content batches</span><strong>${content?.completed || 0} of ${content?.total || 0}</strong></div></div>
     ${pdf}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
     <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>`;
   $('#refresh-project').addEventListener('click', () => openProject(project.id));
+  $('#fork-book')?.addEventListener('click', showForkForm);
   $('#open-output-folder')?.addEventListener('click', async () => {
     try { await api(`/api/projects/${encodeURIComponent(project.id)}/open-folder`, {method:'POST'}); toast('Output folder opened.'); }
     catch (error) { toast(error.message); }
@@ -597,6 +604,7 @@ async function refreshProjects(selectId) {
 }
 async function openProject(id) {
   try {
+    state.libraryOpen = false;
     state.current = await api(`/api/projects/${encodeURIComponent(id)}`);
     state.openStage = null;
     state.generationNotice = '';
@@ -663,7 +671,202 @@ async function loadDefinitions() {
 }
 function showForm() { $('#form-error').classList.add('hidden'); $('#new-dialog').showModal(); }
 
+function latestEnabled(records) {
+  const latest = new Map();
+  for (const item of records || []) {
+    if (item.active && (!latest.has(item.id) || latest.get(item.id).version < item.version)) latest.set(item.id, item);
+  }
+  return [...latest.values()].sort((a,b) => a.label.localeCompare(b.label));
+}
+function libraryDefault(kind) {
+  if (kind === 'icons') return {id:'', label:'', spec:{id:'', label:'', keywords:[], license:'', attribution:'', source:'', svg:''}};
+  if (kind === 'blocks') return {id:'', label:'', spec:{id:'', order:Math.min(10000, Math.max(0, ...latestEnabled(state.library?.blocks).map((item) => Number(item.spec?.order) || 0)) + 1), template:'writing-lines',
+    settings:{lines:4, line_style:'solid', spacing:'compact', max_prompt_chars:100}}};
+  return {id:'', label:'', spec:{description:'',
+    blocks:latestEnabled(state.library?.blocks).map(({id,version}) => ({id,version})),
+    icons:latestEnabled(state.library?.icons).map(({id,version}) => ({id,version})),
+    theme:{heading_color:'#111111', rule_color:'#333333'}}};
+}
+function libraryDraft() {
+  return state.libraryDrafts[state.libraryTab] || libraryDefault(state.libraryTab);
+}
+function libraryRecordDescription(kind, item) {
+  if (kind === 'icons') return `${(item.spec?.keywords || []).join(', ') || 'No keywords'} · ${item.spec?.license || 'License missing'}`;
+  if (kind === 'blocks') return `${item.spec?.template || 'Block'} · order ${item.spec?.order ?? '—'}`;
+  return `${item.spec?.description || 'Book format'} · ${(item.spec?.blocks || []).length} blocks · ${(item.spec?.icons || []).length} icons`;
+}
+function librarySettings(template, settings={}) {
+  const number = (name, label, min, max, fallback) => `<label class="field">${label}<input data-setting="${name}" type="number" min="${min}" max="${max}" step="1" value="${safe(settings[name] ?? fallback)}" required></label>`;
+  const select = (name, label, choices, fallback) => `<label class="field">${label}<select data-setting="${name}">${choices.map((choice) => `<option value="${safe(choice)}" ${settings[name] === choice || (!settings[name] && fallback === choice) ? 'selected' : ''}>${safe(choice.replace('-', ' '))}</option>`).join('')}</select></label>`;
+  if (template === 'writing-lines') return number('lines','Writing lines',2,12,4) + select('line_style','Line style',['solid','dashed'],'solid') + select('spacing','Spacing',['compact','comfortable'],'compact') + number('max_prompt_chars','Maximum prompt characters',20,240,100);
+  if (template === 'multiple-choice') return number('options','Answer choices',2,5,3) + select('layout','Layout',['stacked','two-column'],'stacked') + number('max_question_chars','Maximum question characters',20,220,100) + number('max_option_chars','Maximum choice characters',10,120,40);
+  const icons = latestEnabled(state.library?.icons);
+  return `<label class="field">Icon<select data-setting="icon" required><option value="">Choose an icon</option>${icons.map((icon) => `<option value="${safe(icon.id)}" ${settings.icon === icon.id ? 'selected' : ''}>${safe(icon.label)} · v${icon.version}</option>`).join('')}</select></label>` + number('max_icons','Maximum icons on a page',2,12,8) + select('layout','Arrangement',['row','grid'],'grid') + number('max_question_chars','Maximum question characters',20,180,100);
+}
+function libraryEditor() {
+  const kind = state.libraryTab, draft = libraryDraft(), spec = draft.spec || {};
+  const common = `<div class="form-grid"><label class="field">ID <small>Lowercase letters, numbers and hyphens. Use the same ID to create a new version.</small><input name="id" value="${safe(draft.id)}" pattern="[a-z][a-z0-9-]*" maxlength="64" required></label><label class="field">Name shown in Studio<input name="label" value="${safe(draft.label)}" maxlength="100" required></label></div>`;
+  let fields = '';
+  if (kind === 'icons') {
+    const licenses = ['LicenseRef-UserOwned','CC0-1.0','CC-BY-4.0','CC-BY-SA-4.0','CC-BY-3.0','CC-BY-SA-3.0','MIT','ISC','Apache-2.0','BSD-2-Clause','BSD-3-Clause','OFL-1.1','Unlicense'];
+    fields = `<div class="form-grid library-form-fields"><label class="field field-wide">SVG file<input id="library-svg-file" type="file" accept=".svg,image/svg+xml"><small id="library-svg-name">${spec.svg ? `SVG loaded (${new Blob([spec.svg]).size} bytes). Upload a replacement if needed.` : 'Choose a simple, static SVG with a viewBox. Maximum 64 KiB.'}</small></label><label class="field field-wide">Keywords, separated by commas<input name="keywords" value="${safe((spec.keywords || []).join(', '))}" placeholder="star, reward, counting" required><small>Add 1–16 distinct words to help find this icon.</small></label><label class="field">License identifier<select name="license" required><option value="">Choose a license</option>${licenses.map((license) => `<option value="${safe(license)}" ${spec.license === license ? 'selected' : ''}>${safe(license)}</option>`).join('')}</select><small>Choose a supported identifier. CC-BY and CC-BY-SA licenses need attribution.</small></label><label class="field">Attribution, if required<input name="attribution" value="${safe(spec.attribution || '')}"></label><label class="field field-wide">Source or creator, if known<input name="source" value="${safe(spec.source || '')}"></label></div>`;
+  }
+  if (kind === 'blocks') fields = `<div class="form-grid library-form-fields"><label class="field">Block template<select id="library-template" name="template"><option value="writing-lines" ${spec.template === 'writing-lines' ? 'selected' : ''}>Writing lines</option><option value="multiple-choice" ${spec.template === 'multiple-choice' ? 'selected' : ''}>Multiple choice</option><option value="icon-count" ${spec.template === 'icon-count' ? 'selected' : ''}>Icon counting</option></select></label><label class="field">Order in prompts<input name="order" type="number" min="0" max="10000" step="1" value="${safe(spec.order ?? 1)}" required></label><div id="library-settings" class="form-grid field-wide">${librarySettings(spec.template || 'writing-lines', spec.settings)}</div></div><p class="muted library-hint">Layouts and answer rules come from reviewed templates. This editor cannot run uploaded HTML, CSS, JavaScript, or Python.</p>`;
+  if (kind === 'categories') {
+    const refKey = (ref) => `${ref.id}@${ref.version}`;
+    const selectedBlocks = new Set((spec.blocks || []).map(refKey));
+    const selectedIcons = new Set((spec.icons || []).map(refKey));
+    const checks = (items, selected, name) => items.length ? items.map((item) => `<label class="library-check"><input type="checkbox" data-library-ref="${name}" data-ref-id="${safe(item.id)}" value="${safe(refKey(item))}" ${selected.has(refKey(item)) ? 'checked' : ''}><span><strong>${safe(item.label)}</strong><small>${safe(item.id)} · v${item.version}</small></span></label>`).join('') : '<p class="muted">Create and enable one in its Library tab first.</p>';
+    const enabledBlocks = (state.library?.blocks || []).filter((item) => item.active);
+    const enabledIcons = (state.library?.icons || []).filter((item) => item.active);
+    fields = `<div class="library-form-fields"><label class="field field-wide">What is this book format for?<input name="description" value="${safe(spec.description || '')}" maxlength="300" required></label><div class="library-picks"><div><strong>Blocks in this category</strong><div class="library-checks">${checks(enabledBlocks,selectedBlocks,'blocks')}</div></div><div><strong>Icons included</strong><div class="library-checks">${checks(enabledIcons,selectedIcons,'icons')}</div></div></div><div class="form-grid"><label class="field">Heading color<input name="heading_color" type="color" value="${safe(spec.theme?.heading_color || '#111111')}"></label><label class="field">Rule color<input name="rule_color" type="color" value="${safe(spec.theme?.rule_color || '#333333')}"></label></div><p class="muted library-hint">Choose at most one version per ID. Studio checks these blocks, icons and both page sizes in a private scratch PDF before the category can be used.</p></div>`;
+  }
+  return `<section class="card library-editor"><span class="eyebrow">GUIDED ${safe(kind.slice(0,-1).toUpperCase())} DESIGNER</span><h2>${draft.id ? 'New version of ' + safe(draft.id) : 'Create a ' + safe(kind.slice(0,-1))}</h2><p>Saving creates an immutable version. Existing books stay pinned to their definitions.</p><form id="library-form">${common}${fields}<div class="button-row"><button class="button button-primary" type="submit">Validate, test & activate</button><button class="button" id="library-clear" type="button">Start new</button></div></form></section>`;
+}
+function renderLibrary() {
+  if (!state.libraryOpen) return;
+  const labels = {icons:'Icons', blocks:'Blocks', categories:'Categories'};
+  const kind = state.libraryTab, items = state.library?.[kind] || [];
+  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">YOUR VERSIONED DESIGN LIBRARY</span><h1>Guided Library</h1><p class="lead">Build from safe layouts, printable icons, and whole-book formats. New versions never alter your existing books.</p></div><div class="hero-actions"><button class="button" id="library-refresh" type="button">↻ Refresh</button></div></div><div class="library-tabs" role="tablist" aria-label="Library items">${Object.entries(labels).map(([key,label]) => `<button type="button" class="button ${key === kind ? 'active' : ''}" data-library-tab="${key}" role="tab" aria-selected="${key === kind}">${label}</button>`).join('')}</div><div id="library-error" class="notice notice-error ${state.libraryError ? '' : 'hidden'}" role="alert">${safe(state.libraryError)}</div><div id="library-notice" class="notice notice-success ${state.libraryNotice ? '' : 'hidden'}" role="status">${safe(state.libraryNotice)}</div><div class="library-grid"><section class="card library-list"><h2>${labels[kind]}</h2><p>${kind === 'categories' ? 'Only active categories appear when creating a new book.' : 'Disabling hides a version from new designs; it does not damage books already using it.'}</p>${items.length ? items.map((item) => `<article class="library-item"><div><strong>${safe(item.label)} <span class="library-version">v${item.version}</span></strong><small>${safe(item.id)} · ${item.active ? 'Active' : item.enabled ? 'Needs retest' : 'Disabled'}</small><p>${safe(libraryRecordDescription(kind,item))}</p></div><div class="button-row"><button class="button button-small" type="button" data-library-clone="${safe(item.id)}@${item.version}">Clone as new version</button><button class="button button-small" type="button" data-library-enable="${safe(item.id)}@${item.version}">${item.active ? 'Disable' : item.enabled ? 'Retest & activate' : 'Test & enable'}</button><button class="button button-small button-danger" type="button" data-library-remove="${safe(item.id)}@${item.version}">Remove</button></div></article>`).join('') : '<p class="muted">Nothing here yet. Use the designer to add your first item.</p>'}</section>${libraryEditor()}</div>`;
+  renderSidebar();
+  document.querySelectorAll('[data-library-tab]').forEach((button) => button.addEventListener('click', () => {
+    state.libraryTab = button.dataset.libraryTab; state.libraryError = ''; state.libraryNotice = ''; renderLibrary();
+  }));
+  $('#library-refresh').addEventListener('click', loadLibrary);
+  $('#library-clear').addEventListener('click', () => { state.libraryDrafts[kind] = null; state.libraryError = ''; renderLibrary(); });
+  $('#library-form').addEventListener('submit', saveLibraryItem);
+  $('#library-template')?.addEventListener('change', (event) => {
+    $('#library-settings').innerHTML = librarySettings(event.target.value);
+  });
+  document.querySelectorAll('[data-library-ref]').forEach((input) => input.addEventListener('change', () => {
+    if (!input.checked) return;
+    document.querySelectorAll(`[data-library-ref="${input.dataset.libraryRef}"]`).forEach((peer) => {
+      if (peer !== input && peer.dataset.refId === input.dataset.refId) peer.checked = false;
+    });
+  }));
+  $('#library-svg-file')?.addEventListener('change', async (event) => {
+    const file = event.target.files?.[0]; if (!file) return;
+    if (file.size > 65536) { libraryFailure('SVG is too large. Choose a file under 64 KiB.'); return; }
+    try {
+      const draft = libraryDraft(); draft.spec.svg = await file.text();
+      state.libraryDrafts.icons = draft;
+      $('#library-svg-name').textContent = `${file.name} loaded (${file.size} bytes). It will be checked when you save.`;
+      state.libraryError = ''; $('#library-error').classList.add('hidden');
+    } catch { libraryFailure('Could not read that SVG file. Choose another file.'); }
+  });
+  document.querySelectorAll('[data-library-clone]').forEach((button) => button.addEventListener('click', () => {
+    const item = items.find((entry) => definitionKey(entry) === button.dataset.libraryClone);
+    if (!item) return;
+    state.libraryDrafts[kind] = {id:item.id, label:item.label, spec:JSON.parse(JSON.stringify(item.spec))};
+    state.libraryError = ''; state.libraryNotice = `Editing a new version of ${item.label}. The old version is protected.`;
+    renderLibrary(); $('#library-form input[name="label"]')?.focus();
+  }));
+  document.querySelectorAll('[data-library-enable]').forEach((button) => button.addEventListener('click', async () => {
+    const item = items.find((entry) => definitionKey(entry) === button.dataset.libraryEnable);
+    if (!item) return;
+    button.disabled = true; state.libraryError = '';
+    try {
+      const activate = !item.active;
+      await api(`/api/library/${kind}/${encodeURIComponent(item.id)}/${item.version}/enabled`, {method:'POST', body:JSON.stringify({enabled:activate})});
+      state.libraryNotice = `${item.label} v${item.version} ${activate ? 'tested and activated' : 'disabled'}. Existing books are unchanged.`;
+      await loadLibrary(); await loadDefinitions();
+    } catch (error) { libraryFailure(error.message); button.disabled = false; }
+  }));
+  document.querySelectorAll('[data-library-remove]').forEach((button) => button.addEventListener('click', async () => {
+    const item = items.find((entry) => definitionKey(entry) === button.dataset.libraryRemove);
+    if (!item || !confirm(`Remove ${item.label} v${item.version}? Studio will refuse if a book or category still needs it.`)) return;
+    button.disabled = true; state.libraryError = '';
+    try {
+      await api(`/api/library/${kind}/${encodeURIComponent(item.id)}/${item.version}`, {method:'DELETE'});
+      state.libraryNotice = `${item.label} v${item.version} removed from the Library.`;
+      await loadLibrary(); await loadDefinitions();
+    } catch (error) { libraryFailure(error.message); button.disabled = false; }
+  }));
+}
+function libraryFailure(message) {
+  state.libraryError = message;
+  const box = $('#library-error'); if (box) { box.textContent = message; box.classList.remove('hidden'); }
+}
+async function loadLibrary() {
+  try {
+    state.library = await api('/api/library');
+    const diagnostics = Object.entries(state.library?.diagnostics || {})
+      .map(([name, message]) => `${name}: ${message}`);
+    state.libraryError = diagnostics.join(' ');
+    renderLibrary();
+  }
+  catch (error) { libraryFailure(error.message); }
+}
+async function openLibrary() {
+  state.libraryOpen = true; state.libraryNotice = ''; state.libraryError = '';
+  renderSidebar();
+  if (state.library) renderLibrary();
+  else $('#main').innerHTML = '<div class="card library-loading">Opening the Guided Library…</div>';
+  await loadLibrary();
+}
+function libraryChecked(name) {
+  return [...document.querySelectorAll(`[data-library-ref="${name}"]:checked`)].map((input) => {
+    const [id, version] = input.value.split('@'); return {id, version:Number(version)};
+  });
+}
+async function saveLibraryItem(event) {
+  event.preventDefault();
+  const form = event.currentTarget; if (!form.reportValidity()) return;
+  const kind = state.libraryTab, id = form.elements.namedItem('id').value.trim();
+  const label = form.elements.namedItem('label').value.trim();
+  let spec;
+  if (kind === 'icons') {
+    const svg = libraryDraft().spec.svg;
+    if (!svg) { libraryFailure('Upload an SVG file first.'); return; }
+    spec = {id, label, keywords:form.elements.namedItem('keywords').value.split(',').map((value) => value.trim()).filter(Boolean),
+      license:form.elements.namedItem('license').value.trim(), attribution:form.elements.namedItem('attribution').value.trim(),
+      source:form.elements.namedItem('source').value.trim(), svg};
+  } else if (kind === 'blocks') {
+    const settings = {};
+    form.querySelectorAll('[data-setting]').forEach((field) => { settings[field.dataset.setting] = field.type === 'number' ? Number(field.value) : field.value; });
+    spec = {id, order:Number(form.elements.namedItem('order').value), template:form.elements.namedItem('template').value, settings};
+  } else {
+    spec = {description:form.elements.namedItem('description').value.trim(), blocks:libraryChecked('blocks'),
+      icons:libraryChecked('icons'), theme:{heading_color:form.elements.namedItem('heading_color').value,
+        rule_color:form.elements.namedItem('rule_color').value}};
+    if (!spec.blocks.length) { libraryFailure('Choose at least one enabled block for this category.'); return; }
+  }
+  const button = form.querySelector('[type="submit"]'); button.disabled = true;
+  button.textContent = kind === 'categories' ? 'Testing both page sizes and the scratch PDF…' : 'Checking definition…';
+  state.libraryError = ''; state.libraryNotice = '';
+  try {
+    await api(`/api/library/${kind}`, {method:'POST', body:JSON.stringify({id,label,spec})});
+    state.libraryDrafts[kind] = null;
+    state.libraryNotice = `${label} passed validation and is active. Existing books are unchanged.`;
+    await loadLibrary(); await loadDefinitions();
+  } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Validate, test & activate'; }
+}
+function showForkForm() {
+  const categories = (state.definitions?.categories || []).filter((item) => item.id !== 'legacy-workbook');
+  $('#fork-category').innerHTML = categories.map((item) => `<option value="${safe(definitionKey(item))}">${safe(item.label)} · v${item.version}</option>`).join('');
+  const error = $('#fork-error'); error.classList.add('hidden');
+  if (!categories.length) { error.textContent = 'Create and enable a Guided Library category first.'; error.classList.remove('hidden'); }
+  $('#fork-form [type="submit"]').disabled = !categories.length;
+  $('#fork-dialog').showModal();
+}
+
 $('#new-book').addEventListener('click', showForm);
+$('#open-library').addEventListener('click', openLibrary);
+$('#close-fork-dialog').addEventListener('click', () => $('#fork-dialog').close());
+$('#cancel-fork-dialog').addEventListener('click', () => $('#fork-dialog').close());
+$('#fork-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!state.current?.id) return;
+  const [category_id, version] = $('#fork-category').value.split('@');
+  const button = $('#fork-form [type="submit"]'); button.disabled = true;
+  try {
+    const project = await api(`/api/projects/${encodeURIComponent(state.current.id)}/fork`,
+      {method:'POST', body:JSON.stringify({category_id, category_version:Number(version)})});
+    $('#fork-dialog').close(); await refreshProjects(project.id); await openProject(project.id);
+    toast('Protected copy created. Plan and fill its pages for the new category.');
+  } catch (error) { const box = $('#fork-error'); box.textContent = error.message; box.classList.remove('hidden'); }
+  finally { button.disabled = false; }
+});
 $('#quit-studio').addEventListener('click', async () => {
   if (state.generationJob && !confirm('An automatic run is still active. Quit Studio now? Accepted steps are saved, but the current request may be interrupted.')) return;
   try { await api('/api/quit', {method:'POST'}); } catch {}

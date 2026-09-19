@@ -13,6 +13,33 @@ The original `legacy-workbook@1` and
 prompts, validation, and layout. The artifact and visual-baseline tests protect
 the current implementation; the existing published PDFs are never rewritten.
 
+## Use Guided Library for constrained no-code formats
+
+Guided Library is the supported no-code path for versioned icons, blocks, and
+whole-book categories. It is intentionally not a general layout editor.
+
+- **Icons:** upload a simple static SVG with a `viewBox`, up to 64 KiB, plus
+  keywords and license metadata. Scripts, styles, text, external references,
+  invisible artwork, and unsupported SVG features are rejected. License
+  metadata records the uploader's claim; Studio cannot verify ownership.
+- **Blocks:** choose exactly one reviewed template: Writing practice, Multiple
+  choice, or Count icons. Only bounded settings for that template are editable.
+- **Categories:** select exact active block and icon versions, supply a
+  description, and choose heading and rule colors. A category contains 1–18
+  block definitions and at most one version of each ID. Studio generates its
+  print style and supports both 6×9 and 8.5×11.
+
+**Validate, test & activate** compiles the definition, exercises maximum-size
+content, raster-checks uploaded icons, renders private 24-page scratch books for
+both trims, and runs PDF preflight before publishing an active immutable
+version. The saved proof receipt is tied to the definition and renderer. After
+relevant code, print settings, or font assets change, the version displays
+**Needs retest** and cannot be used for a new book until it passes again.
+
+Clone creates a new version. Disable affects new designs only. Removal is
+dependency-aware. To use a different category for an existing workbook, fork
+it: basic book details are copied, but its plan and content are regenerated.
+
 ## Add a visual style
 
 Create one new module, for example
@@ -60,10 +87,11 @@ versioned PDF output without modifying `kidsbook`.
 The working test-only example is in `tests/test_structured_runtime.py`. It
 installs its category only in the test registry, not in the everyday form. Its
 two blocks, style, manual and fake-API flows, and real 24-page PDF build are
-covered by tests. To make a real category available in the UI, add its module
-to `workbook_studio/extensions` after supplying book-specific blocks, design,
-and visual fixtures. The local form discovers its category, compatible style,
-and any `FieldDefinition` inputs automatically.
+covered by tests. For a category with novel mechanics or custom renderer code,
+add its module to `workbook_studio/extensions` after supplying book-specific
+blocks, design, and visual fixtures. The local form discovers its category,
+compatible style, and any `FieldDefinition` inputs automatically. Constrained
+Guided Library categories already appear without a Python module.
 
 Categories with multi-block pages or other page models need their own complete
 `CategoryRuntime` adapter (`validate_spec`, `create_project`, `snapshot`,
@@ -82,5 +110,5 @@ Run `python -B -m pytest -p no:cacheprovider -q`,
 `python -B scripts/snapshot_legacy.py check`, and
 `python -B scripts/current_engine_baseline.py check` before releasing a new
 definition. Add a visual fixture and an end-to-end PDF test for the new
-category/style. A new extension is code, not an untrusted JSON theme: review it
-before installing it.
+category/style. A new Python extension is code, not an untrusted JSON theme:
+review it before installing it.

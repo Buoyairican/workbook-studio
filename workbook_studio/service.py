@@ -53,7 +53,24 @@ STYLE_VERSION = LEGACY_STYLE_VERSION
 class WorkbookService:
     def __init__(self, projects_root: Path, *, registry=None):
         self.projects_root = projects_root.resolve()
-        self.registry = registry or default_registry()
+        base_registry = registry or default_registry()
+        self.guided_manager = None
+        if registry is None:
+            from .guided_manager import GuidedManager
+
+            self.guided_manager = GuidedManager(self.projects_root, base_registry)
+            self.registry = self.guided_manager.registry()
+        else:
+            self.registry = base_registry
+
+    def reload_guided_registry(self) -> None:
+        if self.guided_manager is not None:
+            self.registry = self.guided_manager.registry()
+
+    def public_definitions(self) -> dict:
+        if self.guided_manager is None:
+            return self.registry.public_catalog()
+        return self.guided_manager.public_catalog(self.registry)
 
     def _category_for_project(self, project: str | Path):
         path = self.resolve_project(project)
@@ -363,6 +380,17 @@ class WorkbookService:
         )
 
     def create_project(self, spec: BookSpec) -> ProjectSnapshot:
+        if (self.guided_manager is not None
+                and (spec.category_id, spec.category_version)
+                not in self.guided_manager.base_registry.categories):
+            with self.guided_manager.lifecycle():
+                self.guided_manager.ensure_available(
+                    spec.category_id, spec.category_version,
+                )
+                return self._create_project(spec)
+        return self._create_project(spec)
+
+    def _create_project(self, spec: BookSpec) -> ProjectSnapshot:
         self._validate_spec(spec)
         category, _ = self.registry.pair(
             spec.category_id, spec.category_version,
@@ -418,6 +446,45 @@ class WorkbookService:
             raise
 
         return self.snapshot(target)
+
+    def fork_project(
+        self, project: str | Path, category_id: str, category_version: int,
+    ) -> ProjectSnapshot:
+        """Start a new revision with old files/PDFs untouched.
+
+        Plan and content are intentionally regenerated: category contracts may
+        have changed, so copying accepted JSON would risk a subtly broken book.
+        """
+        source = self.resolve_project(project)
+        self._category_for_project(source)
+        try:
+            meta = json.loads((source / "meta.json").read_text(encoding="utf-8"))
+            studio = meta["studio"]
+            category = self.registry.category(category_id, category_version)
+            styles = [style for style in self.registry.styles.values()
+                      if self.registry.compatible(category, style)]
+            if not styles:
+                raise StudioError("incompatible_definition", "This category has no available print style.")
+            style = styles[0]
+            spec = BookSpec(
+                niche=meta["niche"], title=f"{meta['title']} — new version",
+                author=meta["author"], audience=meta["audience"],
+                pages=meta["pages"], year=meta["year"], trim=meta["trim"],
+                generation_mode=studio["generation_mode"],
+                category_id=category_id, category_version=category_version,
+                style_id=style.id, style_version=style.version,
+            )
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise StudioError(
+                "invalid_project", "The original book details cannot be used for a new version.",
+                details=(str(exc),),
+            ) from None
+        created = self.create_project(spec)
+        try:
+            self._event(created.path, "project_forked", source_project_id=source.name)
+        except OSError:
+            pass  # The new project is already durable and usable.
+        return created
 
     def resolve_project(self, project: str | Path) -> Path:
         try:

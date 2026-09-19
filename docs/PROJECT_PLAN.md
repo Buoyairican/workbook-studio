@@ -91,7 +91,7 @@ CLI parsing, and no renderer output changes.
 - [x] Add a local-only FastAPI application bound to `127.0.0.1` with a per-run
   write token and Host/Origin checks.
 - [x] Add a new-book form for the pinned legacy category. Category-defined
-  custom fields are deferred to M5.
+  custom fields were completed in M5.
 - [x] Add the stage timeline and exact progress/status display.
 - [x] Show each generated prompt with Copy, Save, and Open ChatGPT actions.
 - [x] Accept pasted text or a locally loaded JSON file, extract the JSON,
@@ -170,22 +170,39 @@ Exit gate: routine book production no longer requires development tools.
 - [ ] Provide a production-ready second category or version with its own
   book-specific design, content contracts, sample content, and visual fixture.
   This requires a decision about the next real book type; the test category is
-  deliberately not listed in the everyday interface.
+  deliberately not listed in the everyday interface. Guided Library categories
+  do not satisfy this item because they share the constrained guided runtime,
+  generated style, and three reviewed templates rather than a bespoke renderer.
 
 Exit gate: a new definition cannot change legacy resolution or output, and a new
 category/style/block is discovered without editing unrelated registries.
 
-### M6 — Optional extension editor
+### M6 — Guided Library and optional extension editor
 
-- List and validate installed definitions in the UI.
-- Clone a category or style as a new version.
-- Edit declarative fields, prompts, compatibility, colors, and typography.
-- Generate a sample book and run compatibility/regression checks.
-- Keep custom Python renderers as code-reviewed plugins rather than executing
-  unrestricted code authored through a form.
+Status: complete for the constrained Guided Library; arbitrary renderer editing
+remains intentionally excluded.
 
-Exit gate: common extensions are manageable through the interface while custom
-rendering remains explicit and testable.
+- [x] List Guided Library icons, blocks, and categories in the UI.
+- [x] Create immutable versions, clone, enable/disable, and perform
+  dependency-aware removal.
+- [x] Configure Writing practice, Multiple choice, and Count icons through
+  bounded forms.
+- [x] Upload and sanitize static SVG icons with license and attribution data.
+- [x] Assemble exact block/icon versions into categories with a generated print
+  style and constrained colors.
+- [x] Run private boundary-content and PDF proofs for both trims before publish
+  and re-enable.
+- [x] Persist proof receipts tied to definition, renderer, proof harness, print
+  configuration, fonts, and locked dependencies; require retesting when stale.
+- [x] Offer active categories for new books and support safe project forks.
+- [ ] Add a user-visible sample preview or draft phase only if later product
+  work requires it.
+- [ ] Keep novel mechanics, arbitrary prompts/typography, and custom renderers
+  in reviewed Python extensions.
+
+Exit gate: common constrained extensions are manageable through the interface,
+their print proof cannot silently go stale, and custom rendering remains
+explicit and testable.
 
 ## Working method
 
