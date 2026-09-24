@@ -276,8 +276,14 @@ class GuidedStore:
                 raise _error("library_corrupt", "A definition's enabled state is damaged.", str(path))
         for key, path in activations.items():
             data, _ = self._read_json(path)
-            if (set(data) != {"schema", "kind", "id", "version",
-                              "definition_sha256", "implementation_sha256"}
+            base = {"schema", "kind", "id", "version",
+                    "definition_sha256", "implementation_sha256"}
+            # ``age_bands`` is optional: block retests since reader age bands
+            # record which bands the block fits.
+            bands = data.get("age_bands", [])
+            if (set(data) not in (base, base | {"age_bands"})
+                    or not isinstance(bands, list)
+                    or any(not isinstance(band, str) for band in bands)
                     or data.get("schema") != 1 or data.get("kind") != key[0]
                     or data.get("id") != key[1] or data.get("version") != key[2]
                     or not isinstance(data.get("definition_sha256"), str)
@@ -402,13 +408,17 @@ class GuidedStore:
             return self._record(key, definitions, {**states, key: path}, activations)
 
     def write_activation(self, kind: str, definition_id: str, version: int, *,
-                         definition_sha256: str, implementation_sha256: str) -> dict:
+                         definition_sha256: str, implementation_sha256: str,
+                         age_bands: list[str] | None = None) -> dict:
         """Persist proof identity only after the caller's private test passes."""
         _identity(kind, definition_id, version)
         if (not isinstance(definition_sha256, str) or not _SHA256.fullmatch(definition_sha256)
                 or not isinstance(implementation_sha256, str)
                 or not _SHA256.fullmatch(implementation_sha256)):
             raise _error("invalid_library_activation", "The activation proof identity is invalid.")
+        if age_bands is not None and (not isinstance(age_bands, list)
+                                      or any(not isinstance(band, str) for band in age_bands)):
+            raise _error("invalid_library_activation", "The activation age bands are invalid.")
         with self._locked(create=False) as exists:
             if not exists:
                 raise _error("library_missing", "That definition version is not installed.")
@@ -423,6 +433,8 @@ class GuidedStore:
             value = {"schema": 1, "kind": kind, "id": definition_id, "version": version,
                      "definition_sha256": definition_sha256,
                      "implementation_sha256": implementation_sha256}
+            if age_bands is not None:
+                value["age_bands"] = list(age_bands)
             atomic_write_json(path, value)
             return self._record(key, definitions, states, {**activations, key: path})
 

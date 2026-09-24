@@ -22,6 +22,14 @@ from .block_packages import (
     TOTAL_PAGE_UNITS,
     block_package_capabilities,
 )
+from .block_quality import MIN_FILL
+from .format_v2_design import AGE_BAND_LABELS, AGE_BANDS, DEFAULT_AGE_BAND, tokens
+from .format_v2_layout import (
+    CURRENT_LAYOUT_REVISION,
+    DEFAULT_SLOT_PADDING_PT,
+    block_box_in,
+    header_band_in,
+)
 
 
 _ID = re.compile(r"[a-z][a-z0-9-]{0,63}\Z", re.ASCII)
@@ -139,21 +147,51 @@ def _selected_trims(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(trim for trim in _TRIM_ORDER if trim in selected)
 
 
+def _age_lines(trims: tuple[str, ...], size: str) -> list[str]:
+    units = SIZE_UNITS[size]
+    result = []
+    for band in AGE_BANDS:
+        result.append(f"- {AGE_BAND_LABELS[band]}:")
+        for name in trims:
+            sizes = tokens(band, name)
+            width, height = block_box_in(name, units, revision=CURRENT_LAYOUT_REVISION,
+                                         band=band)
+            fonts = ", ".join(f"{role}={points:g}pt" for role, points in sizes.fonts.items())
+            result.append(
+                f"  - {name}: box {width:.3f} x {height:.3f} in; {fonts}; instruction "
+                f"{sizes.instruction:g}pt; writing line {sizes.line_min:g}pt high, at most "
+                f"{sizes.line_pitch:g}pt apart; answer cell at least {sizes.cell:g}pt square."
+            )
+    return result
+
+
 def _geometry_lines(trims: tuple[str, ...], size: str) -> list[str]:
     units = SIZE_UNITS[size]
     result = []
     for name in trims:
         trim = C.get_trim(name)
-        slot_height = trim.content_h * units / TOTAL_PAGE_UNITS
+        width, height = block_box_in(name, units, revision=CURRENT_LAYOUT_REVISION)
+        band = header_band_in(name, CURRENT_LAYOUT_REVISION)
         result.append(
             f"- {name}: finished page {trim.trim_w:.3f} x {trim.trim_h:.3f} in; "
             f"margins top {trim.margin_top:.3f}, bottom {trim.margin_bottom:.3f}, "
             f"inside {trim.margin_inside:.3f}, outside {trim.margin_outside:.3f} in; "
-            f"printable content box {trim.content_w:.3f} x {trim.content_h:.3f} in; "
-            f"this {size} block's maximum outer box is {trim.content_w:.3f} x "
-            f"{slot_height:.3f} in ({units}/{TOTAL_PAGE_UNITS} page units)."
+            f"printable content box {trim.content_w:.3f} x {trim.content_h:.3f} in, of which "
+            f"{band:.2f} in at the top holds the page title and page number; "
+            f"for readers aged {DEFAULT_AGE_BAND} this {size} block's maximum outer box is "
+            f"{width:.3f} x {height:.3f} in ({units}/{TOTAL_PAGE_UNITS} of the remaining page "
+            f"units, after {DEFAULT_SLOT_PADDING_PT}pt of space around each block)."
         )
     return result
+
+
+def _example_layouts() -> list[tuple[str, dict]]:
+    """A few proven starter layouts, shown to the model as patterns."""
+    from .starter_blocks import starter_blocks
+
+    wanted = ("sound-boxes", "word-problem", "word-sort", "count-and-write")
+    blocks = {item["id"]: item for item in starter_blocks()}
+    return [(identifier, blocks[identifier]["layout"]) for identifier in wanted]
 
 
 def _asset_lines(assets: tuple[_Asset, ...], empty_text: str) -> list[str]:
@@ -182,13 +220,16 @@ def _json_contract(block_id: str, label: str, size: str, version: int,
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object",
             "additionalProperties": False,
-            "required": ["replace_with_required_field_names"],
+            "required": ["instruction", "replace_with_required_field_names"],
             "properties": {
+                "instruction": {"type": "string", "minLength": 3, "maxLength": 70},
                 "replace_with_required_field_names": {
                     "type": "string", "minLength": 1, "maxLength": 120
                 }
             },
         },
+        "shell": {"instruction": "instruction",
+                  **({"icon": icons[0].id} if icons else {})},
         "assets": {
             "icons": [{"id": item.id, "version": item.version} for item in icons],
             "pictures": [{"id": item.id, "version": item.version} for item in pictures],
@@ -196,7 +237,7 @@ def _json_contract(block_id: str, label: str, size: str, version: int,
         },
         "layout": {
             "type": "stack",
-            "style": {"border": "none", "padding": "md", "gap": "sm"},
+            "style": {"border": "none", "padding": "none", "gap": "sm"},
             "children": [{"type": "text", "source": "replace_with_required_field_names"}],
         },
         "rules": {
@@ -204,9 +245,12 @@ def _json_contract(block_id: str, label: str, size: str, version: int,
             "assertions": [{"type": "nonblank", "field": "replace_with_required_field_names"}],
         },
         "fixtures": {
-            "minimum": {"replace_with_required_field_names": "Minimum valid content"},
-            "normal": {"replace_with_required_field_names": "Typical content"},
-            "maximum": {"replace_with_required_field_names": "Longest permitted content"},
+            "minimum": {"instruction": "Say it.",
+                        "replace_with_required_field_names": "Minimum valid content"},
+            "normal": {"instruction": "Say each word, then write it.",
+                       "replace_with_required_field_names": "Typical content"},
+            "maximum": {"instruction": "Longest permitted instruction",
+                        "replace_with_required_field_names": "Longest permitted content"},
         },
     }
     return json.dumps(skeleton, indent=2, ensure_ascii=False)
@@ -276,12 +320,74 @@ def build_block_ai_prompt(
         goal,
         "</goal>",
         "",
+        "HOW TO DESIGN THIS BLOCK",
+        "1. Put the child's instruction in a content field and name it in shell; Studio draws "
+        "the frame and heading.",
+        "2. Build the activity from the STUDIO COMPONENTS below wherever one fits. Use the "
+        "basic layout primitives only to arrange components and text.",
+        "3. Give the child room to answer inside the block: writing_lines, handwriting_rows, "
+        "letter_boxes, answer_box, draw_box, sort_columns, or empty framed boxes.",
+        "4. Size the content limits (maxLength, maxItems, counts) so the maximum fixture fits "
+        "the box for the ages in the goal, and so typical content fills it.",
+        "",
+        "STUDIO COMPONENTS (prefer these to building the same thing from boxes)",
+        "Studio draws each component completely and sizes it for the reader's age. Point "
+        "sources at content_schema fields ($item paths work inside repeat).",
+        *(f"- {name}: {help_text}"
+          for name, help_text in sorted(capabilities["components"].items())),
+        "",
+        "PRINT-QUALITY RULES STUDIO CHECKS AT EVERY READER AGE AND PAGE SIZE",
+        "- The maximum fixture must fit the box (no overflow in either direction).",
+        f"- The normal fixture is treated as typical content: its printed marks must span at "
+        f"least {MIN_FILL:.0%} of the box's height. A block that leaves most of its box blank "
+        "is refused; add answer space, more items, or choose a smaller size.",
+        "- No text below the age band's caption size, no picture or icon squeezed below 70% "
+        "of its size token, no two printed marks overlapping, and all letter boxes and answer "
+        "cells in the block the same size.",
+        "- The user sees a picture of the block at every age before approving it.",
+        "",
+        "EXAMPLE LAYOUTS FROM STUDIO'S STARTER BLOCKS (adapt; do not copy field names blindly)",
+        *(f"- {name}: {json.dumps(layout, separators=(',', ':'))}"
+          for name, layout in _example_layouts()),
+        "",
         "EXACT PRINT GEOMETRY",
         *_geometry_lines(selected_trims, size),
         "The outer block, including its padding and border, must stay inside every listed maximum box. "
         "Use bounded content and conservative spacing; Studio will still perform a private browser and PDF proof.",
+        "Studio prints the page title and page number itself. Do not add a page title, page "
+        "number, book title, or decorative page frame to the block.",
         "",
-        "PRINT SIZE TOKENS",
+        "STUDIO FRAME AND INSTRUCTION (shell)",
+        "- Give the block a shell: {\"instruction\": \"<content field>\", \"icon\": \"<icon id>\"}. "
+        "instruction names a string field in content_schema holding one short sentence that tells "
+        "the child what to do; icon is optional and must be declared in assets.icons.",
+        "- Studio draws the block's frame and a heading bar with the icon and that instruction, in "
+        "the Book Format's style, so every block in a book looks consistent. Do not repeat the "
+        "instruction in the layout, and do not put a border on the layout's outermost node.",
+        "- Keep the instruction field short: maxLength 70 or less.",
+        "",
+        "READER AGES",
+        "A Book Format is made for one reader age band. The same size tokens print larger for "
+        "younger readers, and the box below the page title changes with them. Studio proves the "
+        "maximum fixture at every band and records the ages the block fits; a Book Format for "
+        "readers the block does not fit cannot use it. Design for the ages in the user's goal:",
+        *_age_lines(selected_trims, size),
+        "",
+        "HOW STUDIO FILLS THE BLOCK'S BOX",
+        "- The block always fills its whole box; design for the maximum fixture and let Studio "
+        "use the spare height.",
+        "- Spare height goes to places the child writes or draws: writing_lines (the lines "
+        "spread out evenly, up to 40pt apart) and framed answer areas (a box, stack, or row with a border or "
+        "soft/accent-light background that contains no text, icon, picture, or choice_list). "
+        "Put writing space in those, not in spacers.",
+        "- A framed empty box inside a row, or in a grid of 3 or more columns, is an answer "
+        "cell such as a letter box: it keeps at least 28pt square and never stretches.",
+        "- Text, icons, and pictures keep their token size. A block without writing lines or "
+        "answer areas is centred vertically in its box.",
+        "- writing_lines, dividers, grids, repeats, and choice lists always span the full "
+        "width available, even inside a centre-aligned stack.",
+        "",
+        f"PRINT SIZE TOKENS (ages {DEFAULT_AGE_BAND} on 6x9; see READER AGES for other bands)",
         "- font sizes: " + ", ".join(
             f"{name}={points}pt" for name, points in measurements["font_sizes_pt"].items()),
         "- icon sizes: " + ", ".join(
@@ -366,11 +472,12 @@ def build_block_ai_prompt(
         "Provide fixtures.minimum, fixtures.normal, and fixtures.maximum. Each must be a complete "
         "content object that passes the content schema and every assertion. The maximum fixture must "
         "use the longest strings, largest arrays, and highest permitted counts so Studio can test "
-        "the worst printable case.",
+        "the worst printable case. The normal fixture must be realistic typical content, because "
+        "Studio measures how well it fills the block.",
         "",
         "EXACT TOP-LEVEL OUTPUT CONTRACT",
         "The JSON object must have exactly: schema_version, kind, id, version, label, order, size, "
-        "content_prompt, content_schema, assets, layout, rules, fixtures.",
+        "content_prompt, content_schema, assets, layout, rules, fixtures, shell.",
         "Replace the placeholders in this structural example; do not copy placeholder field names:",
         _json_contract(
             block_id, label, size, version, order,

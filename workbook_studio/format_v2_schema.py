@@ -19,6 +19,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .format_v2_design import AGE_BANDS, BLOCK_STYLES
+from .format_v2_layout import CURRENT_LAYOUT_REVISION, LAYOUT_REVISIONS
+
 
 SCHEMA_VERSION = 2
 FORMAT_KIND = "workbook-format"
@@ -345,11 +348,27 @@ def _validate_fonts(value: Any, inventory: dict[tuple[str, int], Any],
 
 def _validate_page_model(value: Any, problems: _Problems) -> int | None:
     path = "$.page_model"
-    item = _object(value, fields={"kind", "units", "slot_padding_pt", "max_slots"},
+    # ``layout_revision`` is optional so formats published before layout
+    # revisions existed keep their exact definition and revision-1 pages.
+    item = _object(value, fields={"kind", "units", "slot_padding_pt", "max_slots",
+                                  "layout_revision", "age_band"},
                    required={"kind", "units", "slot_padding_pt", "max_slots"},
                    path=path, problems=problems)
     if item is None:
         return None
+    if "layout_revision" in item and (type(item["layout_revision"]) is not int
+                                      or item["layout_revision"] not in LAYOUT_REVISIONS):
+        problems.add("page_model.layout_revision", f"{path}.layout_revision",
+                     f"layout_revision must be one of: {', '.join(map(str, LAYOUT_REVISIONS))}.")
+    # The reader age band sizes type and answer space from revision 2 on.
+    if "age_band" in item:
+        revision = item.get("layout_revision", 1)
+        if type(revision) is not int or revision < 2:
+            problems.add("page_model.age_band", f"{path}.age_band",
+                         "age_band needs layout_revision 2 or later.")
+        elif not isinstance(item["age_band"], str) or item["age_band"] not in AGE_BANDS:
+            problems.add("page_model.age_band", f"{path}.age_band",
+                         f"age_band must be one of: {', '.join(AGE_BANDS)}.")
     if item.get("kind") != "vertical-units":
         problems.add("page_model.kind", f"{path}.kind", "kind must be 'vertical-units'.")
     if item.get("units") != PAGE_UNITS or isinstance(item.get("units"), bool):
@@ -643,11 +662,15 @@ def _validate_progression(value: Any, block_refs: dict[str, tuple[str, int]],
 
 def _validate_theme(value: Any, problems: _Problems) -> None:
     path = "$.theme"
-    item = _object(value, fields={"heading_color", "rule_color", "accent_color"},
+    item = _object(value, fields={"heading_color", "rule_color", "accent_color", "block_style"},
                    required={"heading_color", "rule_color", "accent_color"},
                    path=path, problems=problems)
     if item is None:
         return
+    if "block_style" in item and (not isinstance(item["block_style"], str)
+                                  or item["block_style"] not in BLOCK_STYLES):
+        problems.add("theme.block_style", f"{path}.block_style",
+                     f"block_style must be one of: {', '.join(BLOCK_STYLES)}.")
     for field in ("heading_color", "rule_color", "accent_color"):
         if not isinstance(item.get(field), str) or _HEX_COLOR.fullmatch(item[field]) is None:
             problems.add("theme.color", f"{path}.{field}",
@@ -735,4 +758,8 @@ def format_v2_capabilities() -> dict[str, Any]:
         "title_page_modes": ["dynamic", "pdf"],
         "trusted_title_templates": list(TRUSTED_TITLE_TEMPLATES),
         "resource_kinds": ["icons", "pictures", "fonts"],
+        "layout_revisions": list(LAYOUT_REVISIONS),
+        "current_layout_revision": CURRENT_LAYOUT_REVISION,
+        "age_bands": list(AGE_BANDS),
+        "block_styles": list(BLOCK_STYLES),
     }

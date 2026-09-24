@@ -25,7 +25,10 @@ from jsonschema import Draft202012Validator
 
 from kidsbook import config as C
 
+from . import block_components as components
+from . import classic_blocks as classic
 from .extension_blocks import BlockDefinition
+from .format_v2_design import AGE_BANDS, DEFAULT_AGE_BAND, tokens as design_tokens
 
 
 SCHEMA_VERSION = 2
@@ -67,11 +70,11 @@ _CONTAINER_TYPES = frozenset({"stack", "row", "grid", "box"})
 _LEAF_TYPES = frozenset({
     "text", "icon", "picture", "writing_lines", "choice_list", "divider", "spacer",
 })
-_NODE_TYPES = _CONTAINER_TYPES | _LEAF_TYPES | {"repeat"}
+_NODE_TYPES = _CONTAINER_TYPES | _LEAF_TYPES | {"repeat"} | components.COMPONENT_TYPES
 
 _PACKAGE_FIELDS = {
     "schema_version", "kind", "id", "version", "label", "order", "size",
-    "content_prompt", "content_schema", "assets", "layout", "rules", "fixtures",
+    "content_prompt", "content_schema", "assets", "layout", "rules", "fixtures", "shell",
 }
 
 
@@ -215,6 +218,11 @@ def _validate_content_schema(schema: Any, path: str, problems: _Problems, depth:
         problems.add("schema.depth", path, "Content schemas may be nested at most 6 levels.")
         return
     value_type = schema.get("type")
+    if not isinstance(value_type, str):
+        # e.g. ["string", "null"]: report it instead of failing on an unhashable key.
+        problems.add("schema.type", f"{path}.type",
+                     "Use one explicit type: object, array, string, integer, number, or boolean.")
+        return
     allowed_by_type = {
         "object": {"type", "properties", "required", "additionalProperties"},
         "array": {"type", "items", "minItems", "maxItems"},
@@ -415,6 +423,9 @@ def _validate_style(value: Any, path: str, problems: _Problems, fonts: set[str])
 
 def _node_fields(node_type: str) -> tuple[set[str], set[str]]:
     common = {"type", "style"}
+    if node_type in components.COMPONENT_TYPES:
+        fields, required = components.COMPONENT_FIELDS[node_type]
+        return common | fields, {"type"} | required
     if node_type in {"stack", "row", "box"}:
         return common | {"children"}, {"type", "children"}
     if node_type == "grid":
@@ -461,6 +472,12 @@ def _validate_layout(node: Any, path: str, root_schema: dict[str, Any], problems
     allowed, required = _node_fields(node_type)
     _exact_fields(node, allowed, path, problems, required=required)
     _validate_style(node.get("style"), f"{path}.style", problems, fonts)
+
+    if node_type in components.COMPONENT_TYPES:
+        components.validate(node, path, components._Context(
+            lambda source: _resolve_schema(root_schema, source, item_schema),
+            problems.add, icons, pictures))
+        return
 
     if node_type in _CONTAINER_TYPES:
         children = node.get("children")
@@ -589,6 +606,43 @@ def _validate_layout(node: Any, path: str, root_schema: dict[str, Any], problems
                          icons, pictures, fonts, counter, depth + 1, child_item)
 
 
+def _validate_shell(data: dict[str, Any], schema: dict[str, Any], icons: set[str],
+                    problems: _Problems) -> None:
+    """``shell`` is optional so packages published before it stay valid.
+
+    With a shell, Studio draws the block's frame and heading bar itself: the
+    named content field is printed as the instruction, beside an optional
+    declared icon, in the Book Format's block style.
+    """
+    if "shell" not in data:
+        return
+    shell = _exact_fields(data["shell"], {"instruction", "icon"}, "$.shell", problems,
+                          required={"instruction"})
+    if shell is None:
+        return
+    path = shell.get("instruction")
+    field = (_resolve_schema(schema, path)
+             if isinstance(path, str) and path and not path.startswith("$item") else None)
+    if _schema_type(field) != "string":
+        problems.add("shell.instruction", "$.shell.instruction",
+                     "shell.instruction must name a string field in content_schema, such as instruction.",
+                     "Studio prints that field as the block's instruction; do not repeat it in the layout.")
+    if "icon" in shell and (not isinstance(shell["icon"], str) or shell["icon"] not in icons):
+        problems.add("shell.icon", "$.shell.icon",
+                     f"Icon '{shell.get('icon')}' is not declared in assets.icons.")
+
+
+def _classic_problems(package: Mapping[str, Any], content: Any,
+                      base_path: str) -> list[PackageDiagnostic]:
+    """The classic engine's own schema and answerability checks, if classic."""
+    layout = package.get("layout")
+    if (not isinstance(layout, dict) or layout.get("type") != "classic_block"
+            or layout.get("block") not in classic.CLASSIC_IDS or not isinstance(content, dict)):
+        return []
+    return [PackageDiagnostic("content.classic", base_path, message)
+            for message in classic.problems(layout["block"], content)]
+
+
 def _field_schema(schema: dict[str, Any], field: Any) -> dict[str, Any] | None:
     return _resolve_schema(schema, field) if isinstance(field, str) else None
 
@@ -608,10 +662,12 @@ def _validate_rules(value: Any, schema: dict[str, Any], problems: _Problems) -> 
             "join": ({"type", "field", "separator"}, {"type", "field", "separator"}),
             "indexed_choice": ({"type", "choices_field", "index_field"},
                                {"type", "choices_field", "index_field"}),
+            "classic": ({"type"}, {"type"}),
         }
         if answer_type not in fields:
             problems.add("rules.answer_type", "$.rules.answer.type",
-                         "Answer type must be open_response, field, join, or indexed_choice.")
+                         "Answer type must be open_response, field, join, indexed_choice, "
+                         "or classic.")
         else:
             _exact_fields(answer, fields[answer_type][0], "$.rules.answer", problems,
                           required=fields[answer_type][1])
@@ -820,16 +876,165 @@ IconRenderer = Callable[[str], str]
 PictureRenderer = Callable[[str], str]
 
 
+LAYOUT_REVISIONS = (1, 2)
+
+_FRAME_BORDERS = frozenset({"thin", "medium", "dashed", "dotted"})
+_FRAME_BACKGROUNDS = frozenset({"soft", "accent-light"})
+_PRINTED_LEAVES = frozenset({"text", "icon", "picture", "choice_list"})
+
+
+def _prints_content(node: dict[str, Any]) -> bool:
+    kind = node["type"]
+    if kind in components.COMPONENT_TYPES:
+        return components.prints_content(node)
+    if kind in _PRINTED_LEAVES:
+        return True
+    if kind in _CONTAINER_TYPES:
+        return any(_prints_content(child) for child in node["children"])
+    if kind == "repeat":
+        return _prints_content(node["template"])
+    return False
+
+
+def _framed(node: dict[str, Any]) -> bool:
+    style = node.get("style") if isinstance(node.get("style"), dict) else {}
+    return (style.get("border") in _FRAME_BORDERS
+            or style.get("background") in _FRAME_BACKGROUNDS)
+
+
+def _fill_classes(layout: dict[str, Any]) -> tuple[dict[int, tuple[str, ...]], bool]:
+    """Decide, once per layout, which nodes may use a slot's spare height.
+
+    Layout revision 2 gives spare height to the places a child writes or
+    draws: writing lines, and framed containers that print nothing (answer
+    and drawing areas).  Text, icons and pictures keep their token size.  A
+    framed empty box inside a row or a grid of three or more columns is a
+    letter/answer cell: it keeps a usable minimum size but never stretches,
+    so a row of letter boxes does not turn into tall bars.
+
+    Returns extra classes by node identity and whether the root can grow.
+    """
+    classes: dict[int, list[str]] = {}
+
+    def add(node: dict[str, Any], name: str) -> None:
+        classes.setdefault(id(node), []).append(name)
+
+    def visit(node: dict[str, Any], context: str, columns: int) -> bool:
+        kind = node["type"]
+        if kind == "writing_lines":
+            # Lines spread out to at most a comfortable handwriting pitch;
+            # more height is left for answer areas.  In a row they stretch
+            # to the row's height so they stay level with the row's text.
+            if context != "row":
+                add(node, f"wbp-lines-{node['count']}")
+            return True
+        if kind in components.GROWING:
+            return True
+        if kind == "repeat":
+            if visit(node["template"], "grid", node["columns"]):
+                add(node["template"], "wbp-grow")
+                return True
+            return False
+        if kind not in _CONTAINER_TYPES:
+            return False
+        child_context = {"row": "row", "grid": "grid"}.get(kind, "column")
+        child_columns = node["columns"] if kind == "grid" else 1
+        grows = False
+        for child in node["children"]:
+            if visit(child, child_context, child_columns):
+                add(child, "wbp-grow")
+                grows = True
+        if _framed(node) and not _prints_content(node):
+            if not grows and (context == "row" or (context == "grid" and columns >= 3)):
+                add(node, "wbp-answer-cell")
+                return False
+            add(node, "wbp-answer-area")
+            return True
+        style = node.get("style") if isinstance(node.get("style"), dict) else {}
+        if grows and kind in {"stack", "box"} and "justify" not in style:
+            # Height the growing items cannot use is shared above and below
+            # the content instead of collecting at the bottom.
+            add(node, "wbp-fill-center")
+        return grows
+
+    grows = visit(layout, "column", 1)
+    return {key: tuple(value) for key, value in classes.items()}, grows
+
+
+def layout_grows(layout: Mapping[str, Any]) -> bool:
+    """Whether a validated layout has writing or answer space that uses spare height."""
+    return _fill_classes(dict(layout))[1]
+
+
+def _render_body(layout: dict[str, Any], data: dict[str, Any], icon_renderer: IconRenderer | None,
+                 picture_renderer: PictureRenderer | None, *, dynamic_is_escaped: bool,
+                 layout_revision: int, shell: Mapping[str, Any] | None = None) -> str:
+    """Render the layout for one layout revision.
+
+    Revision 1 output is frozen: it is exactly the markup published books
+    already use.  Revision 2 wraps the layout in a slot body that fills its
+    slot and annotates nodes that may use spare height; a package shell adds
+    Studio's frame and heading bar around it.
+    """
+    instruction = ""
+    if shell:
+        instruction = _render_value(_lookup(data, shell["instruction"]))
+        if not dynamic_is_escaped:
+            instruction = html.escape(instruction, quote=True)
+    if layout_revision == 1:
+        body = _render_node(layout, data, icon_renderer, picture_renderer,
+                            dynamic_is_escaped=dynamic_is_escaped)
+        if shell:
+            # Revision 1 has no frames; the instruction is still printed.
+            body = (f'<p class="wbp-text wbp-font-size-label wbp-font-weight-bold">'
+                    f"{instruction}</p>{body}")
+        return body
+    if layout_revision not in LAYOUT_REVISIONS:
+        raise ValueError(f"unsupported layout revision: {layout_revision!r}")
+    extra, grows = _fill_classes(layout)
+    if grows:
+        extra[id(layout)] = extra.get(id(layout), ()) + ("wbp-grow",)
+    body = _render_node(layout, data, icon_renderer, picture_renderer,
+                        dynamic_is_escaped=dynamic_is_escaped, extra_classes=extra)
+    placement = "wbp-slot-fill" if grows else "wbp-slot-center"
+    body = f'<div class="wbp-slot-body {placement}">{body}</div>'
+    if not shell:
+        return body
+    icon = ""
+    if shell.get("icon"):
+        icon_id = str(shell["icon"])
+        mark = (icon_renderer(icon_id) if icon_renderer else
+                f'<span class="wbp-icon-placeholder" data-icon="{html.escape(icon_id, quote=True)}"></span>')
+        icon = f'<div class="fv2-shell-icon" aria-hidden="true">{mark}</div>'
+    return (f'<div class="fv2-shell"><div class="fv2-shell-head">{icon}'
+            f'<p class="fv2-shell-instruction">{instruction}</p></div>{body}</div>')
+
+
 def _render_node(node: dict[str, Any], data: dict[str, Any], icon_renderer: IconRenderer | None,
                  picture_renderer: PictureRenderer | None = None,
-                 item: Any = None, *, dynamic_is_escaped: bool = False) -> str:
+                 item: Any = None, *, dynamic_is_escaped: bool = False,
+                 extra_classes: Mapping[int, tuple[str, ...]] | None = None) -> str:
     kind = node["type"]
     classes = f"wbp-{kind.replace('_', '-')} {_classes(node.get('style'))}".strip()
+    if extra_classes and id(node) in extra_classes:
+        classes = f"{classes} {' '.join(extra_classes[id(node)])}"
     class_attr = html.escape(classes, quote=True)
+    if kind == "classic_block":
+        # Trusted classic renderer: it escapes every value itself.
+        return classic.render(node["block"], classic.unescape(data) if dynamic_is_escaped
+                              else data)
+    if kind in components.COMPONENT_TYPES:
+        def text(value: Any) -> str:
+            rendered = _render_value(value)
+            return rendered if dynamic_is_escaped else html.escape(rendered, quote=True)
+
+        return components.render(node, classes, lambda source: _lookup(data, source, item), text,
+                                 icon_renderer, picture_renderer)
     if kind in _CONTAINER_TYPES:
         extra = f' data-columns="{node["columns"]}"' if kind == "grid" else ""
         children = "".join(_render_node(child, data, icon_renderer, picture_renderer, item,
-                                        dynamic_is_escaped=dynamic_is_escaped)
+                                        dynamic_is_escaped=dynamic_is_escaped,
+                                        extra_classes=extra_classes)
                            for child in node["children"])
         return f'<div class="{class_attr}"{extra}>{children}</div>'
     if kind == "text":
@@ -885,7 +1090,8 @@ def _render_node(node: dict[str, Any], data: dict[str, Any], icon_renderer: Icon
         return f'<div class="{class_attr} wbp-spacer-{node["size"]}" aria-hidden="true"></div>'
     values = _lookup(data, node["source"], item)
     children = "".join(_render_node(node["template"], data, icon_renderer, picture_renderer, child,
-                                    dynamic_is_escaped=dynamic_is_escaped) for child in values)
+                                    dynamic_is_escaped=dynamic_is_escaped,
+                                    extra_classes=extra_classes) for child in values)
     return f'<div class="{class_attr}" data-columns="{node["columns"]}">{children}</div>'
 
 
@@ -939,6 +1145,100 @@ _PACKAGE_CSS = """
 .wbp-spacer-sm { height:6pt; }.wbp-spacer-md { height:10pt; }.wbp-spacer-lg { height:16pt; }
 """.strip()
 
+# Layout revision 2 corrections.  Every rule is scoped to ``.fv2-r2`` so pages
+# rendered with revision 1 keep their published appearance byte for byte.
+#  - The slot body fills the slot.  Content that has somewhere to write or draw
+#    takes the spare height; other content is centred instead of leaving an
+#    empty strip at the bottom of the slot.  Writing lines spread out to at
+#    most the age band's handwriting pitch; answer areas take the rest.
+#  - Writing lines, dividers, grids and choice lists span the width available
+#    even inside a centre-aligned stack, where they previously collapsed to
+#    zero width.
+#  - Framed boxes that print nothing never collapse below a usable size.
+#  - Text starts at the body token size with no browser paragraph margins, so
+#    the Block Lab proof and the printed page space text identically; only
+#    gap and padding tokens add space.
+#  - Growing items keep their automatic minimum size, so content that is too
+#    tall still overflows the slot (and fails the proof) instead of being
+#    squeezed on top of its neighbours.
+#  - Every size token reads a variable set for the format's age band and the
+#    trim (format_v2_design), and a package with a ``shell`` gets a frame and
+#    heading bar drawn by Studio in the format's block style.  The frame
+#    never clips: content too tall for the slot must stay measurable as
+#    overflow, never be cut off silently in print.
+_PACKAGE_CSS_R2 = (
+    # Defaults: band 7-9 on 6x9.  A book or proof overrides them for its band.
+    f".fv2-r2 {{ {design_tokens(DEFAULT_AGE_BAND, '6x9').css_variables()} }}\n"
+) + """
+.fv2-r2 .wbp-slot-body { display:flex; flex-direction:column; height:100%; min-height:0;
+  font-size:var(--fv2-font-body); line-height:var(--fv2-line-height); }
+.fv2-r2 :where(.wbp-text) { margin:0; }
+.fv2-r2 .wbp-slot-center { justify-content:center; }
+.fv2-r2 .wbp-slot-body > .wbp-grow { flex:1 1 auto; }
+.fv2-r2 .wbp-stack > .wbp-grow,.fv2-r2 .wbp-box > .wbp-grow { flex:1 1 auto; align-self:stretch; }
+.fv2-r2 .wbp-row > .wbp-grow { align-self:stretch; }
+.fv2-r2 .wbp-grid.wbp-grow,.fv2-r2 .wbp-repeat.wbp-grow { grid-auto-rows:minmax(min-content,1fr); }
+.fv2-r2 .wbp-writing-lines,.fv2-r2 .wbp-divider,.fv2-r2 .wbp-grid,.fv2-r2 .wbp-repeat,
+.fv2-r2 .wbp-choice-list { align-self:stretch; justify-self:stretch; min-width:0; }
+.fv2-r2 :where(.wbp-writing-lines) { gap:var(--fv2-writing-gap); }
+.fv2-r2 .wbp-writing-line { min-height:var(--fv2-line-min); }
+.fv2-r2 .wbp-row > .wbp-writing-lines { flex:1 1 40%; min-width:35%; }
+.fv2-r2 .wbp-writing-lines.wbp-grow { display:flex; flex-direction:column; justify-content:space-evenly; }
+.fv2-r2 .wbp-fill-center { justify-content:center; }
+.fv2-r2 .wbp-answer-area { align-self:stretch; min-height:var(--fv2-area); }
+.fv2-r2 .wbp-answer-cell { min-width:var(--fv2-cell); min-height:var(--fv2-cell); }
+.fv2-r2 .fv2-shell { display:flex; flex-direction:column; height:100%; min-height:0; }
+.fv2-r2 .fv2-shell > .wbp-slot-body { flex:1 1 auto; height:auto; }
+.fv2-r2 .fv2-shell-head { flex:none; display:flex; align-items:center; gap:var(--fv2-space-sm); }
+.fv2-r2 .fv2-shell-instruction { margin:0; font-family:var(--fv2-heading-font,inherit); font-weight:700;
+  font-size:var(--fv2-instruction); line-height:1.2; color:var(--fv2-heading-color,#111); }
+.fv2-r2 .fv2-shell-icon { flex:none; display:flex; align-items:center; justify-content:center;
+  width:calc(var(--fv2-instruction) * 1.8); height:calc(var(--fv2-instruction) * 1.8);
+  border-radius:999pt; background:var(--fv2-accent-soft,#eee); color:var(--fv2-heading-color,#111); }
+.fv2-r2 .fv2-shell-icon svg,.fv2-r2 .fv2-shell-icon .wbp-icon-placeholder {
+  display:block; width:62%; height:62%; }
+.fv2-style-card .fv2-shell,.fv2-style-outline .fv2-shell { border:1.25pt solid var(--fv2-rule-color,#555);
+  border-radius:8pt; }
+.fv2-style-card .fv2-shell-head,.fv2-style-outline .fv2-shell-head {
+  padding:var(--fv2-space-xs) var(--fv2-space-sm); border-bottom:1pt solid var(--fv2-rule-color,#555); }
+.fv2-style-card .fv2-shell-head { background:var(--fv2-accent-soft,#eee); border-radius:6.75pt 6.75pt 0 0; }
+.fv2-style-card .fv2-shell > .wbp-slot-body,.fv2-style-outline .fv2-shell > .wbp-slot-body {
+  padding:var(--fv2-space-sm); }
+.fv2-style-plain .fv2-shell-head { padding-bottom:var(--fv2-space-xs); }
+""".strip() + "\n" + "\n".join(
+    # Every size token measures what the format's age band and the trim say.
+    [f".fv2-r2 .wbp-font-size-{role} {{ font-size:var(--fv2-font-{role}); }}"
+     for role in FONT_SIZE_POINTS]
+    + [f".fv2-r2 .wbp-icon-size-{step} {{ width:var(--fv2-icon-{step}); height:var(--fv2-icon-{step}); }}"
+       for step in ICON_SIZE_POINTS]
+    + [f".fv2-r2 .wbp-picture-size-{step} {{ width:var(--fv2-picture-{step}); "
+       f"height:var(--fv2-picture-{step}); }}" for step in PICTURE_SIZE_POINTS]
+    + [f".fv2-r2 .wbp-{kind}-{step} {{ {rule}:var(--fv2-space-{step}); }}"
+       for kind, rule in (("padding", "padding"), ("gap", "gap"), ("spacer", "height"))
+       for step in ("xs", "sm", "md", "lg")]
+    + [f".fv2-r2 .wbp-lines-{count}.wbp-grow {{ max-height:calc({count} * var(--fv2-line-pitch)"
+       f" + {count - 1} * var(--fv2-writing-gap)); }}" for count in range(1, 13)]
+)
+
+
+# Separates the shared stylesheets inside one package's CSS so a book can
+# print each shared stylesheet once however many packages use it.
+CSS_CHUNK = "\n/* wbp-shared-css */\n"
+
+
+def package_css(layout_revision: int = 1) -> str:
+    """Trusted stylesheet for packages rendered with one layout revision.
+
+    Revision-2 sizes are CSS variables.  The page (or proof) that renders
+    the packages sets them from ``format_v2_design.tokens`` for its age band
+    and trim, so this stylesheet is the same for every book.
+    """
+    if layout_revision == 1:
+        return _PACKAGE_CSS
+    if layout_revision not in LAYOUT_REVISIONS:
+        raise ValueError(f"unsupported layout revision: {layout_revision!r}")
+    return f"{_PACKAGE_CSS}\n{_PACKAGE_CSS_R2}"
+
 
 @dataclass(frozen=True)
 class WorkbookBlockPackage:
@@ -974,23 +1274,30 @@ class WorkbookBlockPackage:
             diagnostics.append(PackageDiagnostic("content.schema", f"${suffix}", error.message))
         if not diagnostics:
             diagnostics.extend(_semantic_problems(package["rules"], content, "$"))
+            diagnostics.extend(_classic_problems(package, content, "$"))
         if diagnostics:
             raise BlockPackageValidationError(diagnostics)
         return content
 
     def render(self, payload: str | Mapping[str, Any],
                icon_renderer: IconRenderer | None = None,
-               picture_renderer: PictureRenderer | None = None) -> str:
+               picture_renderer: PictureRenderer | None = None,
+               *, layout_revision: int = 1) -> str:
         content = self.validate_content(payload)
         package = self.manifest()
-        body = _render_node(package["layout"], content, icon_renderer, picture_renderer)
+        body = _render_body(package["layout"], content, icon_renderer, picture_renderer,
+                            dynamic_is_escaped=False, layout_revision=layout_revision,
+                            shell=package.get("shell"))
         return (f'<section class="wbp-root wbp-size-{self.size}" '
                 f'data-workbook-block="{self.id}" data-block-version="{self.version}">{body}</section>')
 
     def answer(self, payload: str | Mapping[str, Any]) -> str:
         content = self.validate_content(payload)
-        answer = self.manifest()["rules"]["answer"]
+        package = self.manifest()
+        answer = package["rules"]["answer"]
         kind = answer["type"]
+        if kind == "classic":
+            return classic.answer(package["layout"]["block"], content)
         if kind == "open_response":
             return answer["text"]
         if kind == "field":
@@ -1007,14 +1314,18 @@ class WorkbookBlockPackage:
         return f"{chr(65 + index)}. {choices[index]}"
 
     def to_block_definition(self, icon_renderer: IconRenderer | None = None,
-                            picture_renderer: PictureRenderer | None = None) -> BlockDefinition:
+                            picture_renderer: PictureRenderer | None = None,
+                            *, layout_revision: int = 1) -> BlockDefinition:
         """Adapt this package to the existing isolated category registry.
 
         The existing registry escapes strings before calling ``renderer``;
         this adapter therefore renders its already-escaped copy without
         interpreting any value as markup.  Asset resolution remains an
-        explicit, trusted runtime dependency.
+        explicit, trusted runtime dependency.  ``layout_revision`` selects
+        the page layout rules of the Book Format that uses this package.
         """
+        if layout_revision not in LAYOUT_REVISIONS:
+            raise ValueError(f"unsupported layout revision: {layout_revision!r}")
         package = self.manifest()
         if package["assets"]["icons"] and icon_renderer is None:
             raise ValueError("an icon renderer is required for this package")
@@ -1022,19 +1333,23 @@ class WorkbookBlockPackage:
             raise ValueError("a picture renderer is required for this package")
 
         def semantic_validator(data: dict[str, Any]) -> None:
-            diagnostics = _semantic_problems(package["rules"], data, "$")
+            diagnostics = (_semantic_problems(package["rules"], data, "$")
+                           + _classic_problems(package, data, "$"))
             if diagnostics:
                 raise ValueError(diagnostics[0].message)
 
         def renderer(escaped_data: dict[str, Any]) -> str:
-            return _render_node(package["layout"], escaped_data, icon_renderer, picture_renderer,
-                                dynamic_is_escaped=True)
+            return _render_body(package["layout"], escaped_data, icon_renderer, picture_renderer,
+                                dynamic_is_escaped=True, layout_revision=layout_revision,
+                                shell=package.get("shell"))
 
         def budget(data: dict[str, Any], trim: str) -> float:
             return self.slot_height_inches(trim)
 
         def answer(data: dict[str, Any]) -> str:
             spec = package["rules"]["answer"]
+            if spec["type"] == "classic":
+                return classic.answer(package["layout"]["block"], classic.unescape(data))
             if spec["type"] == "open_response":
                 return spec["text"]
             if spec["type"] == "field":
@@ -1055,6 +1370,11 @@ class WorkbookBlockPackage:
             f"{package['content_prompt']}\n"
             f"Return content matching this JSON Schema: {_canonical(package['content_schema'])}"
         )
+        if package.get("shell"):
+            prompt_contract += (
+                f"\nThe '{package['shell']['instruction']}' field is printed as this block's "
+                "heading: one short sentence telling the child what to do."
+            )
         return BlockDefinition(
             id=self.id,
             order=self.order,
@@ -1064,7 +1384,14 @@ class WorkbookBlockPackage:
             budget=budget,
             semantic_validator=semantic_validator,
             answer=answer,
-            css=_PACKAGE_CSS,
+            # Component styles are added only for packages that use them, so
+            # revision-1 pages of older packages keep their exact stylesheet.
+            css=CSS_CHUNK.join(
+                [package_css(layout_revision)]
+                + ([components.COMPONENT_CSS]
+                   if components.uses_components(package["layout"]) else [])
+                + ([classic.stylesheet()]
+                   if package["layout"].get("type") == "classic_block" else [])),
             mock_factory=mock,
             configuration_digest=self.fingerprint,
         )
@@ -1084,7 +1411,8 @@ def validate_block_package(
     """
     data = _plain_json(payload)
     problems = _Problems()
-    _exact_fields(data, _PACKAGE_FIELDS, "$", problems)
+    # ``shell`` is optional: packages published before it remain valid.
+    _exact_fields(data, _PACKAGE_FIELDS, "$", problems, required=_PACKAGE_FIELDS - {"shell"})
     _validate_identity(data, problems)
 
     schema = data.get("content_schema")
@@ -1105,8 +1433,21 @@ def validate_block_package(
     )
     _validate_layout(data.get("layout"), "$.layout", schema, problems,
                      icons, pictures, fonts, [0])
+    _validate_shell(data, schema, icons, problems)
+    layout = data.get("layout")
+    classic_layout = isinstance(layout, dict) and layout.get("type") == "classic_block"
+    classic_answer = (isinstance(data.get("rules"), dict)
+                      and isinstance(data["rules"].get("answer"), dict)
+                      and data["rules"]["answer"].get("type") == "classic")
+    if classic_layout != classic_answer:
+        problems.add("rules.classic", "$.rules.answer.type",
+                     "A classic_block layout and the classic answer type go together.")
     _validate_rules(data.get("rules"), schema, problems)
     _validate_fixtures(data.get("fixtures"), schema, data.get("rules"), problems)
+    if not problems.items and isinstance(data.get("fixtures"), dict):
+        for name in ("minimum", "normal", "maximum"):
+            problems.items.extend(_classic_problems(data, data["fixtures"].get(name),
+                                                    f"$.fixtures.{name}"))
     problems.raise_if_any()
 
     canonical = _canonical(data)
@@ -1135,6 +1476,12 @@ def block_package_capabilities() -> dict[str, Any]:
             "padding_and_gap_pt": dict(SPACE_POINTS),
             "writing_line_min_height_pt": 22,
             "writing_line_gap_pt": 12,
+        },
+        "shell": {"fields": ["instruction", "icon"], "required": ["instruction"]},
+        "components": dict(components.COMPONENT_HELP),
+        "age_bands": {
+            band: {trim: design_tokens(band, trim).as_dict() for trim in ("6x9", "8.5x11")}
+            for band in AGE_BANDS
         },
         "rules": {
             "answers": ["open_response", "field", "join", "indexed_choice"],

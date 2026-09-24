@@ -8,6 +8,7 @@ from playwright.sync_api import sync_playwright
 
 from test_block_lab_api import simple_package
 from test_workbook_webapp import running_app
+from workbook_studio.format_v2_layout import CURRENT_LAYOUT_REVISION, block_box_in
 from workbook_studio.guided_manager import GuidedManager
 
 
@@ -91,13 +92,21 @@ def _route_library(page, catalog_getter, *, retests=None, library_gets=None):
     page.route("**/api/library**", handler)
 
 
+def _fake_block_proof(package, *, previews=False, require_fit=True):
+    report = {"trims": {"6x9": {}, "8.5x11": {}}, "fixture": "maximum", "age_bands": ["7-9"],
+              "quality": {"7-9": {trim: {"fill": 0.8, "failures": []}
+                                  for trim in ("6x9", "8.5x11")},
+                          "4-6": {trim: {"fill": 0.9, "failures": ["the longest allowed "
+                                                                   "content does not fit"]}
+                                  for trim in ("6x9", "8.5x11")}}}
+    if previews:
+        report["previews"] = []
+    return report
+
+
 def test_bulk_icons_and_block_lab_browser_workflow(tmp_path, monkeypatch):
     monkeypatch.setattr(GuidedManager, "_proof_components", staticmethod(lambda *args: None))
-    monkeypatch.setattr(
-        GuidedManager, "_proof_block_package",
-        staticmethod(lambda package: {"trims": {"6x9": {}, "8.5x11": {}},
-                                      "fixture": "maximum"}),
-    )
+    monkeypatch.setattr(GuidedManager, "_proof_block_package", staticmethod(_fake_block_proof))
     with running_app(tmp_path / "books") as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
@@ -128,10 +137,17 @@ def test_bulk_icons_and_block_lab_browser_workflow(tmp_path, monkeypatch):
             assert "apple-something@1" in prompt
             assert "happy-face@1" in prompt
             assert "one_third" in prompt
-            assert "5.000 x 2.733 in" in prompt
+            width, height = block_box_in("6x9", 5, revision=CURRENT_LAYOUT_REVISION)
+            assert f"{width:.3f} x {height:.3f} in" in prompt
 
             page.locator("#block-lab-package").fill(json.dumps(simple_package()))
             page.locator("#block-lab-import").click()
+            # Nothing is saved until the preview is approved.
+            page.locator(".block-preview").wait_for()
+            assert "Prints well for ages 7-9" in page.locator(".block-preview").inner_text()
+            assert "does not fit" in page.locator(".block-preview-cell.fails").first.inner_text()
+            assert page.locator(".library-item strong", has_text="Feeling Words").count() == 0
+            page.locator("#block-lab-approve").click()
             page.locator(".library-item strong", has_text="Feeling Words").wait_for()
             assert page.get_by_text("Ready for Book Formats", exact=False).count() == 1
         finally:
