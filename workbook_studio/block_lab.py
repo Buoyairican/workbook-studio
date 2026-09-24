@@ -22,6 +22,12 @@ from .block_packages import (
     TOTAL_PAGE_UNITS,
     block_package_capabilities,
 )
+from .format_v2_layout import (
+    CURRENT_LAYOUT_REVISION,
+    DEFAULT_SLOT_PADDING_PT,
+    block_box_in,
+    header_band_in,
+)
 
 
 _ID = re.compile(r"[a-z][a-z0-9-]{0,63}\Z", re.ASCII)
@@ -144,14 +150,17 @@ def _geometry_lines(trims: tuple[str, ...], size: str) -> list[str]:
     result = []
     for name in trims:
         trim = C.get_trim(name)
-        slot_height = trim.content_h * units / TOTAL_PAGE_UNITS
+        width, height = block_box_in(name, units, revision=CURRENT_LAYOUT_REVISION)
+        band = header_band_in(name, CURRENT_LAYOUT_REVISION)
         result.append(
             f"- {name}: finished page {trim.trim_w:.3f} x {trim.trim_h:.3f} in; "
             f"margins top {trim.margin_top:.3f}, bottom {trim.margin_bottom:.3f}, "
             f"inside {trim.margin_inside:.3f}, outside {trim.margin_outside:.3f} in; "
-            f"printable content box {trim.content_w:.3f} x {trim.content_h:.3f} in; "
-            f"this {size} block's maximum outer box is {trim.content_w:.3f} x "
-            f"{slot_height:.3f} in ({units}/{TOTAL_PAGE_UNITS} page units)."
+            f"printable content box {trim.content_w:.3f} x {trim.content_h:.3f} in, of which "
+            f"{band:.2f} in at the top holds the page title and page number; "
+            f"this {size} block's maximum outer box is {width:.3f} x "
+            f"{height:.3f} in ({units}/{TOTAL_PAGE_UNITS} of the remaining page units, after "
+            f"{DEFAULT_SLOT_PADDING_PT}pt of space around each block)."
         )
     return result
 
@@ -280,6 +289,22 @@ def build_block_ai_prompt(
         *_geometry_lines(selected_trims, size),
         "The outer block, including its padding and border, must stay inside every listed maximum box. "
         "Use bounded content and conservative spacing; Studio will still perform a private browser and PDF proof.",
+        "Studio prints the page title and page number itself. Do not add a page title, page "
+        "number, book title, or decorative page frame to the block.",
+        "",
+        "HOW STUDIO FILLS THE BLOCK'S BOX",
+        "- The block always fills its whole box; design for the maximum fixture and let Studio "
+        "use the spare height.",
+        "- Spare height goes to places the child writes or draws: writing_lines (the lines "
+        "spread out evenly, up to 40pt apart) and framed answer areas (a box, stack, or row with a border or "
+        "soft/accent-light background that contains no text, icon, picture, or choice_list). "
+        "Put writing space in those, not in spacers.",
+        "- A framed empty box inside a row, or in a grid of 3 or more columns, is an answer "
+        "cell such as a letter box: it keeps at least 28pt square and never stretches.",
+        "- Text, icons, and pictures keep their token size. A block without writing lines or "
+        "answer areas is centred vertically in its box.",
+        "- writing_lines, dividers, grids, repeats, and choice lists always span the full "
+        "width available, even inside a centre-aligned stack.",
         "",
         "PRINT SIZE TOKENS",
         "- font sizes: " + ", ".join(

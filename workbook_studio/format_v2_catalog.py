@@ -54,6 +54,7 @@ _PROOF_IMPLEMENTATION_FILES = (
     "workbook_studio/format_v2_catalog.py",
     "workbook_studio/format_v2_runtime.py",
     "workbook_studio/format_v2_schema.py",
+    "workbook_studio/format_v2_layout.py",
     "workbook_studio/block_packages.py",
     "workbook_studio/extension_blocks.py",
     "workbook_studio/guided_icons.py",
@@ -535,7 +536,7 @@ def _proof_document(category: CategoryDefinition, style: StyleDefinition,
     if marker not in document:
         raise ValueError("the Book Format proof has no printable page")
     document = document.replace(marker, marker + runtime.icon_pack.proof_previews(), 1)
-    return document, len(plan) + 6
+    return document, runtime.physical_page_count(meta, plan_data)
 
 
 _PROOF_JS = """async () => {

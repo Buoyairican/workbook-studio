@@ -116,11 +116,33 @@ The printable content area is divided into 15 vertical units:
 - `one_third` is 5 units.
 - `full` is 15 units.
 
-These are shares of the usable content box after print margins, not shares of
-the raw paper height. The prompt supplies the resulting physical dimensions for
-both trims. On import, Studio validates the package and its fixtures, checks all
-asset references and semantic rules, renders the maximum fixture in a real
-browser, and rejects horizontal or vertical overflow on either trim.
+These are shares of the usable content box after print margins and after the
+page title band at the top of every activity page, not shares of the raw paper
+height. The prompt supplies the resulting physical dimensions for both trims:
+the exact box a block prints in, including Studio's default 6pt of space around
+each block. On import, Studio validates the package and its fixtures, checks
+all asset references and semantic rules, renders the maximum fixture in that
+box in a real browser, and rejects horizontal or vertical overflow on either
+trim.
+
+### How a block fills its box
+
+A block always fills its whole slot. Spare height goes to the places a child
+writes or draws:
+
+- `writing_lines` spread out evenly, up to 40pt apart;
+- framed answer areas (a box, stack, or row with a border or a soft/accent
+  background that contains no text, icon, picture, or choice list) take the
+  rest.
+
+A framed empty box inside a row, or in a grid of three or more columns, is an
+answer cell such as a letter box: it keeps at least 28pt square and never
+stretches. Text, icons, and pictures keep their token size. A block with no
+writing lines or answer areas is centred vertically in its slot. Writing
+lines, dividers, grids, repeats, and choice lists always span the full width,
+even inside a centre-aligned stack. Text starts at the 13pt body size with no
+extra paragraph margins, so the Block Lab proof and the printed page space text
+identically.
 
 The block-level proof is intentionally only the first gate. It proves the block
 package and its maximum fixture. The Book Format Builder then runs the second,
@@ -149,6 +171,38 @@ Only a format that passes that complete proof is available for a new workbook.
 Changing a format creates a new immutable version. Disable hides a version from
 new books. Remove is refused while any book or other stored definition still
 needs the exact version.
+
+## Page design (layout revisions)
+
+Every Book Format pins its page design in `page_model.layout_revision`. The
+builder writes the current design, revision 2, into every new version:
+
+- each activity page prints its section title and page number in a band at the
+  top, and the fifteen slot units share the height below it;
+- the book opens with the title page, the full copyright page (the same fixed
+  legal text as the classic engine, with the author and year), a table of
+  contents that lists each section with its first page number and continues
+  onto more pages when needed, and the introduction;
+- blocks use the fill rules above;
+- the plan must give every page a real section title of 3 to 40 characters
+  that fits on one line. Generic titles such as "Activity 3" or "Page 3" are
+  rejected. Consecutive pages that practise the same skill share a title and
+  become one contents entry;
+- the answer key uses the printed page numbers.
+
+Formats saved before revisions existed have no `layout_revision` and keep
+revision 1: their pages print exactly as before. To move a format to the
+current design, open it in **Book Formats**, choose **Create new version**, and
+run the private print test. A block whose maximum fixture no longer fits the
+slightly shorter slots fails that test by name; make a new version of that
+block in Block Lab.
+
+Whenever Studio's renderer changes, saved blocks show **Retest for Book
+Formats** and saved formats show **Retest & activate**. The retest re-proves
+the unchanged saved definition; it does not create a new version.
+
+Content prompts for every format state each page's phase and difficulty (1 to
+5), so the writing model can make early pages easier and later pages harder.
 
 ## Borderless and custom layouts
 

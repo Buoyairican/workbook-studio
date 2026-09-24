@@ -122,6 +122,8 @@ def test_v2_wizard_requires_resources_then_posts_closed_dynamic_format(tmp_path)
                 "ref": {"id": "picture-sound", "version": 3}, "allowed_units": [5],
             }]
             assert payload["spec"]["pictures"] == [{"id": "cvc-cat", "version": 1}]
+            # Every new version is built with the current page design.
+            assert payload["spec"]["page_model"]["layout_revision"] == 2
             assert [phase["difficulty"] for phase in payload["spec"]["progression"]["phases"]] == [1, 3, 5]
         finally:
             browser.close()

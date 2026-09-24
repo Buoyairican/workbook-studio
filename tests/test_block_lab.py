@@ -7,6 +7,7 @@ from kidsbook import config as C
 import workbook_studio.block_lab as block_lab
 from workbook_studio.block_lab import BlockPromptInputError, build_block_ai_prompt
 from workbook_studio.block_packages import SIZE_UNITS, block_package_capabilities
+from workbook_studio.format_v2_layout import CURRENT_LAYOUT_REVISION, block_box_in
 
 
 ICONS = [
@@ -51,10 +52,21 @@ def test_exact_trim_content_and_slot_geometry_is_printed_for_each_selected_trim(
     text = prompt()
     for trim_name in ("6x9", "8.5x11"):
         trim = C.get_trim(trim_name)
-        slot = trim.content_h * SIZE_UNITS["one_third"] / 15
+        # The box a new block prints in: current layout revision, below the
+        # page title band, minus Studio's default space around each block.
+        width, height = block_box_in(trim_name, SIZE_UNITS["one_third"],
+                                     revision=CURRENT_LAYOUT_REVISION)
+        assert height < trim.content_h * SIZE_UNITS["one_third"] / 15
         assert f"printable content box {trim.content_w:.3f} x {trim.content_h:.3f} in" in text
-        assert f"maximum outer box is {trim.content_w:.3f} x {slot:.3f} in" in text
+        assert f"maximum outer box is {width:.3f} x {height:.3f} in" in text
     assert text.index("- 6x9:") < text.index("- 8.5x11:")
+
+
+def test_prompt_explains_page_titles_and_how_spare_height_is_used():
+    text = prompt()
+    assert "Studio prints the page title and page number itself" in text
+    assert "HOW STUDIO FILLS THE BLOCK'S BOX" in text
+    assert "answer cell" in text
 
 
 def test_prompt_measurements_come_from_package_capability_contract():
@@ -102,9 +114,9 @@ def test_oversized_complete_catalog_fails_plainly_instead_of_truncating(monkeypa
 @pytest.mark.parametrize("size,units", SIZE_UNITS.items())
 def test_each_size_reports_its_units_and_exact_slot(size, units):
     text = prompt(size=size, trims=["6x9"])
-    trim = C.get_trim("6x9")
+    _, height = block_box_in("6x9", units, revision=CURRENT_LAYOUT_REVISION)
     assert f"{size} ({units} of 15 vertical page units)" in text
-    assert f"x {trim.content_h * units / 15:.3f} in ({units}/15 page units)" in text
+    assert f"x {height:.3f} in ({units}/15 of the remaining page units" in text
 
 
 def test_no_selected_assets_produces_explicit_no_asset_instructions_and_empty_refs():

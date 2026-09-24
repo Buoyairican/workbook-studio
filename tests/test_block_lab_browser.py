@@ -8,6 +8,7 @@ from playwright.sync_api import sync_playwright
 
 from test_block_lab_api import simple_package
 from test_workbook_webapp import running_app
+from workbook_studio.format_v2_layout import CURRENT_LAYOUT_REVISION, block_box_in
 from workbook_studio.guided_manager import GuidedManager
 
 
@@ -128,7 +129,8 @@ def test_bulk_icons_and_block_lab_browser_workflow(tmp_path, monkeypatch):
             assert "apple-something@1" in prompt
             assert "happy-face@1" in prompt
             assert "one_third" in prompt
-            assert "5.000 x 2.733 in" in prompt
+            width, height = block_box_in("6x9", 5, revision=CURRENT_LAYOUT_REVISION)
+            assert f"{width:.3f} x {height:.3f} in" in prompt
 
             page.locator("#block-lab-package").fill(json.dumps(simple_package()))
             page.locator("#block-lab-import").click()

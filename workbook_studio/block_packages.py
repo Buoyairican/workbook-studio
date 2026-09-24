@@ -820,16 +820,124 @@ IconRenderer = Callable[[str], str]
 PictureRenderer = Callable[[str], str]
 
 
+LAYOUT_REVISIONS = (1, 2)
+
+_FRAME_BORDERS = frozenset({"thin", "medium", "dashed", "dotted"})
+_FRAME_BACKGROUNDS = frozenset({"soft", "accent-light"})
+_PRINTED_LEAVES = frozenset({"text", "icon", "picture", "choice_list"})
+
+
+def _prints_content(node: dict[str, Any]) -> bool:
+    kind = node["type"]
+    if kind in _PRINTED_LEAVES:
+        return True
+    if kind in _CONTAINER_TYPES:
+        return any(_prints_content(child) for child in node["children"])
+    if kind == "repeat":
+        return _prints_content(node["template"])
+    return False
+
+
+def _framed(node: dict[str, Any]) -> bool:
+    style = node.get("style") if isinstance(node.get("style"), dict) else {}
+    return (style.get("border") in _FRAME_BORDERS
+            or style.get("background") in _FRAME_BACKGROUNDS)
+
+
+def _fill_classes(layout: dict[str, Any]) -> tuple[dict[int, tuple[str, ...]], bool]:
+    """Decide, once per layout, which nodes may use a slot's spare height.
+
+    Layout revision 2 gives spare height to the places a child writes or
+    draws: writing lines, and framed containers that print nothing (answer
+    and drawing areas).  Text, icons and pictures keep their token size.  A
+    framed empty box inside a row or a grid of three or more columns is a
+    letter/answer cell: it keeps a usable minimum size but never stretches,
+    so a row of letter boxes does not turn into tall bars.
+
+    Returns extra classes by node identity and whether the root can grow.
+    """
+    classes: dict[int, list[str]] = {}
+
+    def add(node: dict[str, Any], name: str) -> None:
+        classes.setdefault(id(node), []).append(name)
+
+    def visit(node: dict[str, Any], context: str, columns: int) -> bool:
+        kind = node["type"]
+        if kind == "writing_lines":
+            # Lines spread out to at most a comfortable handwriting pitch;
+            # more height is left for answer areas.  In a row they stretch
+            # to the row's height so they stay level with the row's text.
+            if context != "row":
+                add(node, f"wbp-lines-{node['count']}")
+            return True
+        if kind == "repeat":
+            if visit(node["template"], "grid", node["columns"]):
+                add(node["template"], "wbp-grow")
+                return True
+            return False
+        if kind not in _CONTAINER_TYPES:
+            return False
+        child_context = {"row": "row", "grid": "grid"}.get(kind, "column")
+        child_columns = node["columns"] if kind == "grid" else 1
+        grows = False
+        for child in node["children"]:
+            if visit(child, child_context, child_columns):
+                add(child, "wbp-grow")
+                grows = True
+        if _framed(node) and not _prints_content(node):
+            if not grows and (context == "row" or (context == "grid" and columns >= 3)):
+                add(node, "wbp-answer-cell")
+                return False
+            add(node, "wbp-answer-area")
+            return True
+        style = node.get("style") if isinstance(node.get("style"), dict) else {}
+        if grows and kind in {"stack", "box"} and "justify" not in style:
+            # Height the growing items cannot use is shared above and below
+            # the content instead of collecting at the bottom.
+            add(node, "wbp-fill-center")
+        return grows
+
+    grows = visit(layout, "column", 1)
+    return {key: tuple(value) for key, value in classes.items()}, grows
+
+
+def _render_body(layout: dict[str, Any], data: dict[str, Any], icon_renderer: IconRenderer | None,
+                 picture_renderer: PictureRenderer | None, *, dynamic_is_escaped: bool,
+                 layout_revision: int) -> str:
+    """Render the layout for one layout revision.
+
+    Revision 1 output is frozen: it is exactly the markup published books
+    already use.  Revision 2 wraps the layout in a slot body that fills its
+    slot and annotates nodes that may use spare height.
+    """
+    if layout_revision == 1:
+        return _render_node(layout, data, icon_renderer, picture_renderer,
+                            dynamic_is_escaped=dynamic_is_escaped)
+    if layout_revision not in LAYOUT_REVISIONS:
+        raise ValueError(f"unsupported layout revision: {layout_revision!r}")
+    extra, grows = _fill_classes(layout)
+    if grows:
+        extra[id(layout)] = extra.get(id(layout), ()) + ("wbp-grow",)
+    body = _render_node(layout, data, icon_renderer, picture_renderer,
+                        dynamic_is_escaped=dynamic_is_escaped, extra_classes=extra)
+    placement = "wbp-slot-fill" if grows else "wbp-slot-center"
+    return f'<div class="wbp-slot-body {placement}">{body}</div>'
+
+
 def _render_node(node: dict[str, Any], data: dict[str, Any], icon_renderer: IconRenderer | None,
                  picture_renderer: PictureRenderer | None = None,
-                 item: Any = None, *, dynamic_is_escaped: bool = False) -> str:
+                 item: Any = None, *, dynamic_is_escaped: bool = False,
+                 extra_classes: Mapping[int, tuple[str, ...]] | None = None) -> str:
     kind = node["type"]
     classes = f"wbp-{kind.replace('_', '-')} {_classes(node.get('style'))}".strip()
+    if extra_classes and id(node) in extra_classes:
+        classes = f"{classes} {' '.join(extra_classes[id(node)])}"
     class_attr = html.escape(classes, quote=True)
     if kind in _CONTAINER_TYPES:
         extra = f' data-columns="{node["columns"]}"' if kind == "grid" else ""
         children = "".join(_render_node(child, data, icon_renderer, picture_renderer, item,
-                                        dynamic_is_escaped=dynamic_is_escaped)
+                                        dynamic_is_escaped=dynamic_is_escaped,
+                                        extra_classes=extra_classes)
                            for child in node["children"])
         return f'<div class="{class_attr}"{extra}>{children}</div>'
     if kind == "text":
@@ -885,7 +993,8 @@ def _render_node(node: dict[str, Any], data: dict[str, Any], icon_renderer: Icon
         return f'<div class="{class_attr} wbp-spacer-{node["size"]}" aria-hidden="true"></div>'
     values = _lookup(data, node["source"], item)
     children = "".join(_render_node(node["template"], data, icon_renderer, picture_renderer, child,
-                                    dynamic_is_escaped=dynamic_is_escaped) for child in values)
+                                    dynamic_is_escaped=dynamic_is_escaped,
+                                    extra_classes=extra_classes) for child in values)
     return f'<div class="{class_attr}" data-columns="{node["columns"]}">{children}</div>'
 
 
@@ -939,6 +1048,61 @@ _PACKAGE_CSS = """
 .wbp-spacer-sm { height:6pt; }.wbp-spacer-md { height:10pt; }.wbp-spacer-lg { height:16pt; }
 """.strip()
 
+# Layout revision 2 corrections.  Every rule is scoped to ``.fv2-r2`` so pages
+# rendered with revision 1 keep their published appearance byte for byte.
+#  - The slot body fills the slot.  Content that has somewhere to write or draw
+#    takes the spare height; other content is centred instead of leaving an
+#    empty strip at the bottom of the slot.  Writing lines spread out to at
+#    most a 40pt handwriting pitch; answer areas take the rest.
+#  - Writing lines, dividers, grids and choice lists span the width available
+#    even inside a centre-aligned stack, where they previously collapsed to
+#    zero width.
+#  - Framed boxes that print nothing never collapse below a usable size.
+#  - Text starts at the body token size with no browser paragraph margins, so
+#    the Block Lab proof and the printed page space text identically; only
+#    gap and padding tokens add space.
+#  - Growing items keep their automatic minimum size, so content that is too
+#    tall still overflows the slot (and fails the proof) instead of being
+#    squeezed on top of its neighbours.
+_PACKAGE_CSS_R2 = """
+.fv2-r2 .wbp-slot-body { display:flex; flex-direction:column; height:100%; min-height:0;
+  font-size:13pt; line-height:1.25; }
+.fv2-r2 :where(.wbp-text) { margin:0; }
+.fv2-r2 .wbp-slot-center { justify-content:center; }
+.fv2-r2 .wbp-slot-body > .wbp-grow { flex:1 1 auto; }
+.fv2-r2 .wbp-stack > .wbp-grow,.fv2-r2 .wbp-box > .wbp-grow { flex:1 1 auto; align-self:stretch; }
+.fv2-r2 .wbp-row > .wbp-grow { align-self:stretch; }
+.fv2-r2 .wbp-grid.wbp-grow,.fv2-r2 .wbp-repeat.wbp-grow { grid-auto-rows:minmax(min-content,1fr); }
+.fv2-r2 .wbp-writing-lines,.fv2-r2 .wbp-divider,.fv2-r2 .wbp-grid,.fv2-r2 .wbp-repeat,
+.fv2-r2 .wbp-choice-list { align-self:stretch; justify-self:stretch; min-width:0; }
+.fv2-r2 .wbp-row > .wbp-writing-lines { flex:1 1 40%; min-width:35%; }
+.fv2-r2 .wbp-writing-lines.wbp-grow { display:flex; flex-direction:column; justify-content:space-evenly; }
+.fv2-r2 .wbp-fill-center { justify-content:center; }
+.fv2-r2 .wbp-lines-1.wbp-grow { max-height:40pt; }
+.fv2-r2 .wbp-lines-2.wbp-grow { max-height:92pt; }
+.fv2-r2 .wbp-lines-3.wbp-grow { max-height:144pt; }
+.fv2-r2 .wbp-lines-4.wbp-grow { max-height:196pt; }
+.fv2-r2 .wbp-lines-5.wbp-grow { max-height:248pt; }
+.fv2-r2 .wbp-lines-6.wbp-grow { max-height:300pt; }
+.fv2-r2 .wbp-lines-7.wbp-grow { max-height:352pt; }
+.fv2-r2 .wbp-lines-8.wbp-grow { max-height:404pt; }
+.fv2-r2 .wbp-lines-9.wbp-grow { max-height:456pt; }
+.fv2-r2 .wbp-lines-10.wbp-grow { max-height:508pt; }
+.fv2-r2 .wbp-lines-11.wbp-grow { max-height:560pt; }
+.fv2-r2 .wbp-lines-12.wbp-grow { max-height:612pt; }
+.fv2-r2 .wbp-answer-area { align-self:stretch; min-height:36pt; }
+.fv2-r2 .wbp-answer-cell { min-width:28pt; min-height:28pt; }
+""".strip()
+
+
+def package_css(layout_revision: int = 1) -> str:
+    """Trusted stylesheet for packages rendered with one layout revision."""
+    if layout_revision == 1:
+        return _PACKAGE_CSS
+    if layout_revision not in LAYOUT_REVISIONS:
+        raise ValueError(f"unsupported layout revision: {layout_revision!r}")
+    return f"{_PACKAGE_CSS}\n{_PACKAGE_CSS_R2}"
+
 
 @dataclass(frozen=True)
 class WorkbookBlockPackage:
@@ -980,10 +1144,12 @@ class WorkbookBlockPackage:
 
     def render(self, payload: str | Mapping[str, Any],
                icon_renderer: IconRenderer | None = None,
-               picture_renderer: PictureRenderer | None = None) -> str:
+               picture_renderer: PictureRenderer | None = None,
+               *, layout_revision: int = 1) -> str:
         content = self.validate_content(payload)
         package = self.manifest()
-        body = _render_node(package["layout"], content, icon_renderer, picture_renderer)
+        body = _render_body(package["layout"], content, icon_renderer, picture_renderer,
+                            dynamic_is_escaped=False, layout_revision=layout_revision)
         return (f'<section class="wbp-root wbp-size-{self.size}" '
                 f'data-workbook-block="{self.id}" data-block-version="{self.version}">{body}</section>')
 
@@ -1007,14 +1173,18 @@ class WorkbookBlockPackage:
         return f"{chr(65 + index)}. {choices[index]}"
 
     def to_block_definition(self, icon_renderer: IconRenderer | None = None,
-                            picture_renderer: PictureRenderer | None = None) -> BlockDefinition:
+                            picture_renderer: PictureRenderer | None = None,
+                            *, layout_revision: int = 1) -> BlockDefinition:
         """Adapt this package to the existing isolated category registry.
 
         The existing registry escapes strings before calling ``renderer``;
         this adapter therefore renders its already-escaped copy without
         interpreting any value as markup.  Asset resolution remains an
-        explicit, trusted runtime dependency.
+        explicit, trusted runtime dependency.  ``layout_revision`` selects
+        the page layout rules of the Book Format that uses this package.
         """
+        if layout_revision not in LAYOUT_REVISIONS:
+            raise ValueError(f"unsupported layout revision: {layout_revision!r}")
         package = self.manifest()
         if package["assets"]["icons"] and icon_renderer is None:
             raise ValueError("an icon renderer is required for this package")
@@ -1027,8 +1197,8 @@ class WorkbookBlockPackage:
                 raise ValueError(diagnostics[0].message)
 
         def renderer(escaped_data: dict[str, Any]) -> str:
-            return _render_node(package["layout"], escaped_data, icon_renderer, picture_renderer,
-                                dynamic_is_escaped=True)
+            return _render_body(package["layout"], escaped_data, icon_renderer, picture_renderer,
+                                dynamic_is_escaped=True, layout_revision=layout_revision)
 
         def budget(data: dict[str, Any], trim: str) -> float:
             return self.slot_height_inches(trim)
@@ -1064,7 +1234,7 @@ class WorkbookBlockPackage:
             budget=budget,
             semantic_validator=semantic_validator,
             answer=answer,
-            css=_PACKAGE_CSS,
+            css=package_css(layout_revision),
             mock_factory=mock,
             configuration_digest=self.fingerprint,
         )

@@ -19,6 +19,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .format_v2_layout import CURRENT_LAYOUT_REVISION, LAYOUT_REVISIONS
+
 
 SCHEMA_VERSION = 2
 FORMAT_KIND = "workbook-format"
@@ -345,11 +347,18 @@ def _validate_fonts(value: Any, inventory: dict[tuple[str, int], Any],
 
 def _validate_page_model(value: Any, problems: _Problems) -> int | None:
     path = "$.page_model"
-    item = _object(value, fields={"kind", "units", "slot_padding_pt", "max_slots"},
+    # ``layout_revision`` is optional so formats published before layout
+    # revisions existed keep their exact definition and revision-1 pages.
+    item = _object(value, fields={"kind", "units", "slot_padding_pt", "max_slots",
+                                  "layout_revision"},
                    required={"kind", "units", "slot_padding_pt", "max_slots"},
                    path=path, problems=problems)
     if item is None:
         return None
+    if "layout_revision" in item and (type(item["layout_revision"]) is not int
+                                      or item["layout_revision"] not in LAYOUT_REVISIONS):
+        problems.add("page_model.layout_revision", f"{path}.layout_revision",
+                     f"layout_revision must be one of: {', '.join(map(str, LAYOUT_REVISIONS))}.")
     if item.get("kind") != "vertical-units":
         problems.add("page_model.kind", f"{path}.kind", "kind must be 'vertical-units'.")
     if item.get("units") != PAGE_UNITS or isinstance(item.get("units"), bool):
@@ -735,4 +744,6 @@ def format_v2_capabilities() -> dict[str, Any]:
         "title_page_modes": ["dynamic", "pdf"],
         "trusted_title_templates": list(TRUSTED_TITLE_TEMPLATES),
         "resource_kinds": ["icons", "pictures", "fonts"],
+        "layout_revisions": list(LAYOUT_REVISIONS),
+        "current_layout_revision": CURRENT_LAYOUT_REVISION,
     }

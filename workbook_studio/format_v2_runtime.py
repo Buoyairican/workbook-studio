@@ -26,10 +26,13 @@ from pypdf import PdfReader, PdfWriter
 
 from kidsbook import config as C
 from kidsbook import export as pdf_export
+from kidsbook import icons as builtin_icons
+from kidsbook.copytext import REVIEW_SENTENCE, copyright_paragraphs
 from kidsbook.fit import browser
 
 from .block_packages import WorkbookBlockPackage
 from .build import BuildReadiness, BuildResult
+from . import format_v2_layout as layout
 from .extension_blocks import BlockRegistry
 from .format_v2_schema import PAGE_UNITS, ValidatedFormatV2
 from .guided_icons import GuidedIconPack
@@ -39,6 +42,8 @@ from .storage import atomic_write_json
 
 
 BlockRef = tuple[str, int]
+
+_TITLE_PLACEHOLDER = "<section title naming the skill>"
 
 __all__ = (
     "FormatV2Book", "FormatV2Runtime", "RuntimeAsset", "RuntimeFont",
@@ -106,6 +111,7 @@ class FormatV2Runtime(StructuredRuntime):
             raise ValueError("FormatV2Runtime needs a validated icon pack")
         self.definition = definition
         self.manifest = definition.manifest()
+        self.layout_revision = layout.layout_revision(self.manifest)
         self.icon_pack = icon_pack
         self.icon_versions = dict(icon_versions)
         self.fonts = dict(fonts)
@@ -193,7 +199,9 @@ class FormatV2Runtime(StructuredRuntime):
             if not required_fonts <= selected_fonts:
                 raise ValueError(f"block {package.id} uses an unselected font")
             chosen[package.id] = package
-            block = package.to_block_definition(icon_pack.use, render_picture)
+            block = package.to_block_definition(
+                icon_pack.use, render_picture, layout_revision=self.layout_revision,
+            )
             # Package order is global library metadata; format list order is
             # local and gives this isolated registry unique deterministic order.
             definitions.append(replace(block, order=order))
@@ -266,6 +274,7 @@ class FormatV2Runtime(StructuredRuntime):
             payload, sort_keys=True, separators=(",", ":"), allow_nan=False,
         ).encode("utf-8"))
         digest.update(Path(__file__).read_bytes())
+        digest.update(Path(layout.__file__).read_bytes())
         return digest.hexdigest()
 
     def validate_spec(self, spec) -> None:
@@ -334,6 +343,14 @@ class FormatV2Runtime(StructuredRuntime):
                     or not isinstance(entry.get("slots"), list)
                     or not 1 <= len(entry["slots"]) <= max_slots):
                 raise StudioError("invalid_response", f"Check plan page {number}.", stage=Stage.PLAN)
+            if self.layout_revision >= 2:
+                # Revision 2 prints the title on the page and in the contents.
+                problem = (layout.page_title_problem(entry["title"])
+                           or self._title_width_problem(entry["title"], meta["trim"]))
+                if problem:
+                    raise StudioError(
+                        "invalid_response", f"Plan page {number} {problem}.", stage=Stage.PLAN,
+                    )
             total = 0
             permitted = set(phases[expected_phase]["block_ids"])
             for slot_number, slot in enumerate(entry["slots"], 1):
@@ -420,14 +437,38 @@ class FormatV2Runtime(StructuredRuntime):
         phase = next(item for item in self.manifest["progression"]["phases"]
                      if item["id"] == phase_id)
         package = self.packages[phase["block_ids"][0]]
+        # Revision 2 prints titles, so its example must not model a generic one.
+        title = (f"Activity {number}" if self.layout_revision == 1
+                 else _TITLE_PLACEHOLDER)
         return {
-            "page": number, "phase": phase_id, "title": f"Activity {number}",
+            "page": number, "phase": phase_id, "title": title,
             "slots": [
                 {"slot": slot, "units": package.units,
                  "block": {"id": package.id, "version": package.version}}
                 for slot in range(1, PAGE_UNITS // package.units + 1)
             ],
         }
+
+    def _difficulty_guidance(self, entries: list[dict]) -> str:
+        """Tell the content writer how hard each planned page should be."""
+        phases = {phase["id"]: phase for phase in self.manifest["progression"]["phases"]}
+        levels = [
+            {"page": entry["page"], "title": entry["title"],
+             "phase": phases[entry["phase"]]["label"],
+             "difficulty": phases[entry["phase"]]["difficulty"]}
+            for entry in entries
+        ]
+        titled = (" Each page's title is printed above its activities, so every slot "
+                  "on the page must practise that title's skill."
+                  if self.layout_revision >= 2 else "")
+        return (
+            "Difficulty runs from 1 (easiest) to 5 (hardest) for the stated audience. "
+            "Write every page at its level: 1-2 use short, familiar items with the most "
+            "support; 3 is typical practice for the audience; 4-5 use longer or less "
+            "familiar items, fewer hints and more steps, always within each block's "
+            f"limits.{titled}\n"
+            f"Page levels: {json.dumps(levels, ensure_ascii=False)}\n"
+        )
 
     def get_prompt(self, service, project, stage: Stage | str,
                    *, batch_number: int | None = None) -> str:
@@ -449,11 +490,30 @@ class FormatV2Runtime(StructuredRuntime):
                 {"block": _ref_json((package.id, package.version)), "units": package.units}
                 for package in self.packages.values()
             ]
+            titles = ""
+            if self.layout_revision >= 2:
+                labels = {phase["id"]: phase["label"]
+                          for phase in self.manifest["progression"]["phases"]}
+                for rule in phase_rules:
+                    rule["label"] = labels[rule["id"]]
+                titles = (
+                    "Every title is a real section title of "
+                    f"{layout.MIN_PAGE_TITLE_CHARS} to {layout.MAX_PAGE_TITLE_CHARS} characters "
+                    "that names the skill or topic the page practises, written for the child "
+                    "(for example the sound, word family, operation, or idea). It is printed at "
+                    "the top of the page and in the table of contents. Consecutive pages that "
+                    "practise the same skill share the same title, usually for 2 to 6 pages; "
+                    "start a new title when the skill changes. Order sections from the "
+                    "simplest skill to the hardest. Never use a generic title such as "
+                    "'Activity 3', 'Page 3', or 'Practice', and never copy the placeholder "
+                    "title from the example.\n"
+                )
             return (
                 shared + f"Create exactly {meta['pages']} content pages using schema_version 2. "
                 "Every page has page, phase, title, and slots. Every slot has slot, units, and "
                 "an exact block {id, version}. Slot numbers start at 1. Every page must total "
                 "exactly 15 units and may not mix phases. Use only blocks allowed by that phase.\n"
+                + titles +
                 f"Exact block choices: {json.dumps(choices, ensure_ascii=False)}\n"
                 f"Required progression: {json.dumps(phase_rules, ensure_ascii=False)}\n"
                 f"JSON shape example: {json.dumps({'schema_version': 2, 'pages': examples}, ensure_ascii=False)}"
@@ -480,6 +540,7 @@ class FormatV2Runtime(StructuredRuntime):
             return (
                 shared + "Fill every planned slot in order. Repeat each exact block reference; "
                 "do not add, remove, resize, or reorder slots.\n"
+                + self._difficulty_guidance(entries) +
                 f"Block contracts:\n{self.blocks.prompt_contracts}\n"
                 f"Planned pages: {json.dumps(entries, ensure_ascii=False)}\n"
                 f"JSON shape with safe sample content: "
@@ -525,8 +586,58 @@ class FormatV2Runtime(StructuredRuntime):
             f"{hero}<h1>{html.escape(meta['title'])}</h1>{author}</div>"
         )
 
+    def front_matter(self, meta: dict, plan: dict) -> layout.FrontMatter:
+        """Revision-2 page layout of the whole book, including page numbers."""
+        return layout.front_matter([entry["title"] for entry in plan["pages"]], meta["trim"])
+
+    def physical_page_count(self, meta: dict, plan: dict) -> int:
+        if self.layout_revision == 1:
+            return len(plan["pages"]) + 6
+        return self.front_matter(meta, plan).physical_pages
+
+    def printed_page_number(self, meta: dict, plan: dict, content_page: int) -> int:
+        """The page number a reader sees; revision 1 prints none."""
+        if self.layout_revision == 1:
+            return content_page
+        return self.front_matter(meta, plan).physical_page(content_page)
+
+    def validate_build(self, service, project) -> BuildReadiness:
+        path = service.resolve_project(project)
+        meta = self._meta(path)
+        plan, _, pages, count = self._complete(path, meta)
+        return BuildReadiness(len(pages), self.physical_page_count(meta, plan), count, meta["trim"])
+
+    def _heading_text_width_pt(self, text: str, size_pt: float) -> float:
+        """Advance width of ``text`` in the bold heading face, without kerning."""
+        if not hasattr(self, "_heading_metrics"):
+            font = self.fonts[_ref(self.manifest["fonts"]["heading"])]
+            with TTFont(io.BytesIO(font.bold or font.regular), lazy=True) as face:
+                cmap = dict(face.getBestCmap() or {})
+                advances = {name: width for name, (width, _) in face["hmtx"].metrics.items()}
+                self._heading_metrics = (cmap, advances, face["head"].unitsPerEm)
+        cmap, advances, units_per_em = self._heading_metrics
+        fallback = units_per_em * 0.6
+        total = sum(advances.get(cmap.get(ord(character), ""), fallback) for character in text)
+        return total * size_pt / units_per_em
+
+    def _title_width_problem(self, title: str, trim: str) -> str | None:
+        """Reject a title before content is written if it cannot print on one line."""
+        title_pt = layout.HEADER_TITLE_PT[trim]
+        grid_width, _ = layout.slot_grid_in(trim, self.layout_revision)
+        # The page-number badge and the gap beside it share the header row.
+        available = grid_width * 72 - title_pt * 1.9 - 8
+        if self._heading_text_width_pt(title.strip(), title_pt) * 1.05 > available:
+            return "has a section title too wide to print on one line; shorten it"
+        return None
+
+    def _uses_builtin_icons(self) -> bool:
+        installed = builtin_icons.library().get("icons", {})
+        return any(item["id"] in installed for item in self.manifest["icons"])
+
     def _html(self, meta: dict, plan: dict, intro: dict, pages: list[dict],
               extra_css: str = "") -> str:
+        if self.layout_revision >= 2:
+            return self._html_revision_2(meta, plan, intro, pages, extra_css)
         trim = C.get_trim(meta["trim"])
         theme = self.manifest["theme"]
         padding = self.manifest["page_model"]["slot_padding_pt"]
@@ -602,6 +713,146 @@ class FormatV2Runtime(StructuredRuntime):
             '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             f"<title>{html.escape(meta['title'])}</title><style>{stylesheet}</style>"
             f"</head><body>{rendered}</body></html>"
+        )
+
+    def _html_revision_2(self, meta: dict, plan: dict, intro: dict, pages: list[dict],
+                         extra_css: str = "") -> str:
+        """Current page design: printed titles, page numbers and real front matter."""
+        trim_name = meta["trim"]
+        trim = C.get_trim(trim_name)
+        theme = self.manifest["theme"]
+        padding = self.manifest["page_model"]["slot_padding_pt"]
+        book = self.front_matter(meta, plan)
+        page_by_number = {entry["page"]: entry for entry in pages}
+        escape = html.escape
+
+        legal = "".join(f"<p>{escape(text)}</p>"
+                        for text in copyright_paragraphs(meta["author"], meta["year"]))
+        if self._uses_builtin_icons():
+            legal += f'<p class="fv2-attribution">{escape(builtin_icons.attribution())}</p>'
+        sections: list[tuple[str, str]] = [
+            ("fv2-title-page", self._title_markup(meta)),
+            ("fv2-copyright-page", f'<div class="fv2-legal">{legal}</div>'),
+        ]
+        rows_per_page = layout.CONTENTS_ROWS_PER_PAGE[trim_name]
+        for index in range(book.contents_pages):
+            rows = "".join(
+                '<div class="fv2-toc-row">'
+                f'<span class="fv2-toc-title">{escape(section.title)}</span>'
+                '<span class="fv2-toc-dots" aria-hidden="true"></span>'
+                f'<span class="fv2-toc-page">{book.physical_page(section.first_content_page)}</span>'
+                "</div>"
+                for section in book.sections[index * rows_per_page:(index + 1) * rows_per_page]
+            )
+            heading = "Contents" if index == 0 else "Contents, continued"
+            sections.append(("fv2-contents-page",
+                             f'<h2 class="fv2-front-heading">{heading}</h2>'
+                             f'<div class="fv2-toc">{rows}</div>'))
+        closing = (f'<p class="fv2-review">{escape(REVIEW_SENTENCE)}</p>'
+                   if REVIEW_SENTENCE else "")
+        sections.append(("fv2-intro-page",
+                         f'<h2 class="fv2-front-heading">{escape(intro["heading"])}</h2>'
+                         '<div class="fv2-intro">' + "".join(
+                             f"<p>{escape(paragraph)}</p>" for paragraph in intro["paragraphs"]
+                         ) + closing + "</div>"))
+        sections.extend(("fv2-blank-page", "") for _ in range(book.blank_after_intro))
+        for planned in plan["pages"]:
+            supplied = page_by_number[planned["page"]]
+            rendered_slots = []
+            for planned_slot, content_slot in zip(planned["slots"], supplied["slots"]):
+                block_id = planned_slot["block"]["id"]
+                markup = self.blocks.render(block_id, content_slot["content"])
+                rendered_slots.append(
+                    f'<div class="format-slot format-units-{planned_slot["units"]}" '
+                    f'data-slot="{planned_slot["slot"]}" '
+                    f'data-block-ref="{escape(block_id)}@{planned_slot["block"]["version"]}">'
+                    f"{markup}</div>"
+                )
+            number = book.physical_page(planned["page"])
+            title = planned["title"].strip()
+            sections.append((
+                "fv2-content-page",
+                f'<header class="fv2-head" data-content-page="{planned["page"]}">'
+                f'<span class="fv2-head-title">{escape(title)}</span>'
+                f'<span class="fv2-folio">{number}</span></header>'
+                f'<div class="format-slot-grid" aria-label="{escape(title, quote=True)}">'
+                f'{"".join(rendered_slots)}</div>'
+            ))
+        sections.extend(("fv2-blank-page", "") for _ in range(book.blank_at_end))
+        if len(sections) != book.physical_pages:
+            raise ValueError("the revision-2 page layout does not match its page count")
+
+        rendered = "".join(
+            f'<div class="page {"recto" if index % 2 else "verso"} {kind}">'
+            f'<div class="page-inner">{body}</div></div>'
+            for index, (kind, body) in enumerate(sections, 1)
+        )
+        sprite = self.icon_pack.sprite(icon_id for icon_id, _ in map(_ref, self.manifest["icons"]))
+        sprite = f'<div class="format-icon-sprite">{sprite}</div>'
+        rendered = rendered.replace('<div class="page-inner">',
+                                    '<div class="page-inner">' + sprite, 1)
+
+        band = layout.header_band_in(trim_name, self.layout_revision)
+        grid_width, grid_height = layout.slot_grid_in(trim_name, self.layout_revision)
+        title_pt = layout.HEADER_TITLE_PT[trim_name]
+        large = trim_name != "6x9"
+        legal_pt = 9.5 if large else 8.5
+        toc_pt = 14 if large else 12
+        toc_row_pt = 25 if large else 24
+        body_pt = 13 if large else 12
+        head_gap = 0.1
+        stylesheet = f"""
+        {self._font_css()}
+        @page {{size:{trim.trim_w}in {trim.trim_h}in;margin:0}}
+        * {{box-sizing:border-box}} html,body {{margin:0;padding:0}}
+        body {{font-family:FormatBody,sans-serif;color:#111}}
+        .page {{width:{trim.trim_w}in;height:{trim.trim_h}in;break-after:page;page-break-after:always;
+                padding-top:{trim.margin_top + layout.PAGE_INSET_IN}in;
+                padding-bottom:{trim.margin_bottom + layout.PAGE_INSET_IN}in}}
+        .page:last-child {{break-after:auto;page-break-after:auto}}
+        .page.recto {{padding-left:{trim.margin_inside + layout.PAGE_INSET_IN}in;
+                      padding-right:{trim.margin_outside + layout.PAGE_INSET_IN}in}}
+        .page.verso {{padding-left:{trim.margin_outside + layout.PAGE_INSET_IN}in;
+                      padding-right:{trim.margin_inside + layout.PAGE_INSET_IN}in}}
+        .page-inner {{height:100%;overflow:visible;display:flex;flex-direction:column;min-height:0}}
+        .format-icon-sprite {{position:absolute;width:0;height:0;overflow:hidden}}
+        h1,h2 {{font-family:FormatHeading,sans-serif;color:{theme['heading_color']}}}
+        h1 {{font-size:28pt;margin:0 0 18pt}}
+        .format-title p,.fv2-intro p {{font-size:{body_pt}pt;line-height:1.35;margin:0 0 10pt}}
+        .format-title {{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}}
+        .format-title-playful-grid {{background:linear-gradient(135deg,transparent 74%,{theme['accent_color']}22 74%)}}
+        .format-title-hero {{display:block;max-width:72%;max-height:48%;object-fit:contain;margin:0 auto 18pt}}
+        .fv2-front-heading {{font-size:{title_pt + 6}pt;margin:0 0 14pt;padding-bottom:6pt;
+                             border-bottom:1.5pt solid {theme['rule_color']}}}
+        .fv2-legal {{margin-top:auto}}
+        .fv2-legal p {{font-size:{legal_pt}pt;line-height:1.35;margin:0 0 {legal_pt * .7:.1f}pt}}
+        .fv2-toc-row {{display:flex;align-items:baseline;gap:6pt;height:{toc_row_pt}pt;font-size:{toc_pt}pt}}
+        .fv2-toc-title {{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+        .fv2-toc-dots {{flex:1 1 auto;min-width:12pt;border-bottom:1.5pt dotted {theme['rule_color']}}}
+        .fv2-toc-page {{flex:none;font-weight:700;min-width:2em;text-align:right}}
+        .fv2-head {{flex:none;height:{band - head_gap:.3f}in;margin-bottom:{head_gap}in;display:flex;
+                    align-items:center;gap:8pt;border-bottom:1.5pt solid {theme['rule_color']}}}
+        .page.verso .fv2-head {{flex-direction:row-reverse}}
+        .fv2-head-title {{flex:1 1 auto;min-width:0;font-family:FormatHeading,sans-serif;font-weight:700;
+                          font-size:{title_pt}pt;line-height:1.2;color:{theme['heading_color']};
+                          white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+        .fv2-folio {{flex:none;min-width:{title_pt * 1.9:.1f}pt;height:{title_pt * 1.9:.1f}pt;padding:0 4pt;
+                     border:1.5pt solid {theme['accent_color']};border-radius:999pt;display:flex;
+                     align-items:center;justify-content:center;font-weight:700;
+                     font-size:{title_pt - 2}pt;color:{theme['heading_color']}}}
+        .format-slot-grid {{flex:none;width:{grid_width:.4f}in;height:{grid_height:.4f}in;display:grid;
+                            grid-template-rows:repeat(15,minmax(0,1fr));min-height:0}}
+        .format-slot {{min-height:0;padding:{padding}pt;color:#111;border-color:{theme['rule_color']}}}
+        .format-units-3 {{grid-row:span 3}} .format-units-5 {{grid-row:span 5}}
+        .format-units-15 {{grid-row:span 15}}
+        .format-slot > section {{height:100%;min-height:0}}
+        {self.blocks.css}
+        {extra_css}
+        """
+        return (
+            '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            f"<title>{escape(meta['title'])}</title><style>{stylesheet}</style>"
+            f'</head><body class="fv2-r2">{rendered}</body></html>'
         )
 
     def _merge_pdf_title(self, generated: Path, target: Path, trim: str) -> None:
@@ -702,7 +953,9 @@ class FormatV2Runtime(StructuredRuntime):
         path = service.resolve_project(project)
         meta = self._meta(path)
         plan, intro, pages, count = self._complete(path, meta)
-        readiness = BuildReadiness(len(pages), len(pages) + 6, count, meta["trim"])
+        readiness = BuildReadiness(
+            len(pages), self.physical_page_count(meta, plan), count, meta["trim"],
+        )
         input_hashes = self._inputs(path, count)
         builds = self._path(path, "out/builds", Stage.BUILD)
         builds.mkdir(parents=True, exist_ok=True)
@@ -731,6 +984,18 @@ class FormatV2Runtime(StructuredRuntime):
                         "pages_do_not_fit", "Some pages overflow their printable area.",
                         details=(f"Pages: {overflows}",), stage=Stage.BUILD,
                     )
+                if self.layout_revision >= 2:
+                    clipped = browser_page.evaluate("""() => [...document.querySelectorAll(
+                        '.fv2-head-title, .fv2-toc-title')]
+                        .flatMap(node => node.scrollWidth > node.clientWidth + 1
+                                 ? [node.textContent] : [])""")
+                    if clipped:
+                        raise StudioError(
+                            "page_titles_do_not_fit",
+                            "Some page titles are too wide to print on one line.",
+                            details=tuple(f"Shorten: {title}" for title in sorted(set(clipped))),
+                            stage=Stage.BUILD,
+                        )
                 (temporary / "book.html").write_text(document, encoding="utf-8")
                 report("pdf", "Creating the print PDF.")
                 generated = temporary / ("generated.pdf" if self.manifest["title_page"]["mode"] == "pdf"
@@ -749,10 +1014,11 @@ class FormatV2Runtime(StructuredRuntime):
             (temporary / "plan.html").write_text(plan_html, encoding="utf-8")
             answers = [f"# Answer key — {meta['title']}", ""]
             for entry in pages:
+                printed = self.printed_page_number(meta, plan, entry["page"])
                 for slot in entry["slots"]:
                     answer = self.blocks.answer(slot["block"]["id"], slot["content"])
                     if answer:
-                        answers.extend((f"## Page {entry['page']} · Slot {slot['slot']}", answer, ""))
+                        answers.extend((f"## Page {printed} · Slot {slot['slot']}", answer, ""))
             (temporary / "answers.md").write_text("\n".join(answers), encoding="utf-8")
             report("preflight", "Checking PDF size, margins, and embedded fonts.")
             preflight = pdf_export.preflight(

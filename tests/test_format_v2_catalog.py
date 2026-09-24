@@ -320,3 +320,35 @@ def test_full_proof_checks_all_selected_trims_without_recording_activation(
     assert set(result["trims"]) == {"6x9", "8.5x11"}
     assert result["kind"] == "book-format-v2-private-proof"
     assert "activation" not in result
+
+
+def test_real_private_proof_passes_for_a_current_layout_revision_format(tmp_path):
+    """The activation proof renders, exports and preflights a revision-2 book."""
+    block = block_payload()
+    block["fixtures"]["maximum"] = {"instruction": ("Write the word " * 5).strip()}
+    package = validate_block_package(block, available_icons=set(), available_fonts=set())
+    manager = FakeGuidedManager(package)
+    store = FormatV2Store(tmp_path / "v2")
+    inventories = format_v2_inventories(manager, store)
+    payload = format_payload()
+    payload["page_model"]["layout_revision"] = 2
+    record = store.publish_format(
+        "cvc-format", "CVC Format", payload,
+        available_icons=inventories["available_icons"],
+        available_blocks=inventories["available_blocks"],
+        additional_fonts=inventories["available_fonts"],
+        additional_assets=inventories["available_assets"],
+    )
+    category, style = compile_format_record(record, manager, store)
+    assert category.runtime.layout_revision == 2
+
+    for trim in ("6x9", "8.5x11"):
+        document, pages = _proof_document(category, style, trim)
+        # 18 full-page proofs: title, copyright, contents, intro, 18 pages, 2 blank.
+        assert pages == 24
+        assert document.count('class="fv2-head"') == 18
+
+    result = proof_format(category, style)
+    assert {trim: value["pages"] for trim, value in result["trims"].items()} == {
+        "6x9": 24, "8.5x11": 24,
+    }

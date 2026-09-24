@@ -43,6 +43,7 @@ _PROOF_IMPLEMENTATION_FILES = (
     "workbook_studio/extension_blocks.py",
     "workbook_studio/structured_runtime.py",
     "workbook_studio/block_packages.py",
+    "workbook_studio/format_v2_layout.py",
     "kidsbook/config.py",
     "kidsbook/export.py",
     "kidsbook/fit.py",
@@ -657,6 +658,11 @@ class GuidedManager:
         """Measure the maximum fixture in its exact slot on every print trim."""
         from kidsbook.fit import browser
 
+        from .format_v2_layout import CURRENT_LAYOUT_REVISION, block_box_in
+
+        # New Book Formats use the current layout revision, so a block is
+        # measured in the exact box and with the fill rules it will print with.
+        revision = CURRENT_LAYOUT_REVISION
         # Picture geometry is fixed by trusted CSS; a tiny trusted PNG exercises
         # the same <img>/object-fit path without allowing uploaded bytes or file
         # paths to enter the proof document as markup.
@@ -668,23 +674,23 @@ class GuidedManager:
         definition = package.to_block_definition(
             lambda icon_id: f'<span class="wbp-icon-placeholder" data-icon="{icon_id}"></span>',
             lambda _picture_id: transparent_png,
+            layout_revision=revision,
         )
         manifest = package.manifest()
         maximum = manifest["fixtures"]["maximum"]
-        rendered = package.render(maximum, picture_renderer=lambda _picture_id: transparent_png)
+        rendered = package.render(maximum, picture_renderer=lambda _picture_id: transparent_png,
+                                  layout_revision=revision)
         measured: dict[str, dict] = {}
         with browser() as page:
             for trim_name in ("6x9", "8.5x11"):
-                from kidsbook import config as C
-                trim = C.get_trim(trim_name)
-                height = package.slot_height_inches(trim_name)
+                width, height = block_box_in(trim_name, package.units, revision=revision)
                 document = f"""<!doctype html><html><head><style>
                 * {{ box-sizing:border-box; }} html,body {{ margin:0; padding:0; }}
                 body {{ font-family:'Comic Neue','Trebuchet MS',Arial,sans-serif; font-size:13pt; }}
-                #proof-slot {{ width:{trim.content_w}in; height:{height}in; overflow:hidden; }}
+                #proof-slot {{ width:{width}in; height:{height}in; overflow:hidden; }}
                 #proof-slot > .wbp-root {{ width:100%; height:100%; overflow:hidden; }}
                 {definition.css}
-                </style></head><body><div id="proof-slot">{rendered}</div></body></html>"""
+                </style></head><body class="fv2-r2"><div id="proof-slot">{rendered}</div></body></html>"""
                 page.set_content(document, wait_until="load")
                 page.evaluate("() => document.fonts.ready")
                 result = page.evaluate("""() => {
@@ -699,9 +705,9 @@ class GuidedManager:
                     raise _error(
                         "block_package_overflow",
                         f"The maximum test content does not fit the {package.size.replace('_', ' ')} block on {trim_name}.",
-                        f"Available {trim.content_w:.2f} × {height:.3f} inches; rendered {result['scrollWidth']} × {result['scrollHeight']} pixels.",
+                        f"Available {width:.2f} × {height:.3f} inches; rendered {result['scrollWidth']} × {result['scrollHeight']} pixels.",
                     )
-                measured[trim_name] = {"width_in": round(trim.content_w, 3),
+                measured[trim_name] = {"width_in": round(width, 3),
                                        "height_in": round(height, 3)}
         return {"trims": measured, "fixture": "maximum"}
 
