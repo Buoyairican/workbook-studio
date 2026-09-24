@@ -894,7 +894,7 @@ function formatV2Options(records, selected, placeholder) {
 function blockNeeds(item) {
   const icons = blockDependencyKeys(item,'icons').length, pictures = blockDependencyKeys(item,'pictures').length;
   const parts = [icons ? `${icons} icon${icons === 1 ? '' : 's'}` : '', pictures ? `${pictures} picture${pictures === 1 ? '' : 's'}` : ''].filter(Boolean);
-  return parts.length ? ` · uses ${parts.join(' and ')} (ticked for you)` : '';
+  return parts.length ? ` · uses ${parts.join(' and ')} (added for you)` : '';
 }
 function formatV2CheckList(records, selected, type, emptyText, neededBy=null) {
   const chosen = new Set((selected || []).map(refKeyValue));
@@ -956,9 +956,44 @@ function formatProgressionPhases(draft) {
   ];
   return draft.progression.phases;
 }
-// Screen order: Basics, Blocks, Resources, Title page, Progression, Review.
-// The step bodies keep their original numbers (2 = resources, 3 = blocks).
-const FORMAT_STEP_BODY = [0, 1, 3, 2, 4, 5, 6];
+// Screen order: Basics, Blocks, Title page, Progression, Review.  There is
+// no resources step: the chosen blocks decide which icons and pictures the
+// format carries, and fonts sit with the colours on Review.  The step bodies
+// keep their original numbers (3 = blocks, 6 = review).
+const FORMAT_STEP_BODY = [0, 1, 3, 4, 5, 6];
+const FORMAT_STEP_NAMES = ['Basics','Blocks','Title page','Progression','Review'];
+function resourcesAvailable(item) {
+  // Every exact icon, picture and font version the block pins is installed
+  // and switched on; otherwise the block cannot be offered.
+  const available = {
+    icons:new Set((formatV2Catalog()?.icons || []).map(refKeyValue)),
+    pictures:new Set(formatPictures().map(refKeyValue)),
+    fonts:new Set((formatV2Catalog()?.fonts || []).map(refKeyValue)),
+  };
+  return Object.keys(available).every((kind) => blockDependencyKeys(item, kind).every((key) => available[kind].has(key)));
+}
+function missingFromLibrary(item) {
+  const available = {
+    icons:new Set((formatV2Catalog()?.icons || []).map(refKeyValue)),
+    pictures:new Set(formatPictures().map(refKeyValue)),
+    fonts:new Set((formatV2Catalog()?.fonts || []).map(refKeyValue)),
+  };
+  const names = {icons:'icon', pictures:'picture', fonts:'font'};
+  return Object.keys(available).flatMap((kind) => blockDependencyKeys(item, kind)
+    .filter((key) => !available[kind].has(key)).map((key) => `${names[kind]} ${key.replace('@', ' v')}`));
+}
+function fontPanel(catalog, draft) {
+  return `<fieldset class="format-fieldset format-font-panel"><legend>Fonts embedded in the PDF</legend><label class="field">Body font<select id="format-body-font">${formatV2Options(catalog.fonts,draft.fonts.body,'Choose the body font')}</select></label><label class="field">Heading font<select id="format-heading-font">${formatV2Options(catalog.fonts,draft.fonts.heading,'Choose the heading font')}</select></label><details class="format-upload"><summary>Upload another font</summary><div class="form-grid"><label class="field">Font ID<input id="format-font-id" pattern="[a-z][a-z0-9-]*" placeholder="my-readable-font"></label><label class="field">Font name<input id="format-font-label" placeholder="My Readable Font"></label><label class="field field-wide">TTF or OTF file<input id="format-font-file" type="file" accept=".ttf,.otf,font/ttf,font/otf"></label></div><button class="button" id="format-upload-font" type="button">Validate and add font</button></details></fieldset>`;
+}
+function resourceProblem(draft) {
+  if (!draft.fonts.body || !draft.fonts.heading) return 'Choose both a body font and a heading font.';
+  const compatible = new Set(compatibleFormatBlocks(draft).map(refKeyValue));
+  const problems = draft.blocks.filter((key) => !compatible.has(key)).map((key) => {
+    const record = findV2Record('blocks', key);
+    return `${recordLabel(record || {id:key.split('@')[0]})} needs ${missingBlockResources(record || {}, draft).join(', ') || 'a new print test'}`;
+  });
+  return problems.length ? `These blocks cannot be used right now. Check them in Library → Blocks:\n${problems.join('\n')}` : '';
+}
 function blocksForAge(draft) {
   return (formatV2Catalog()?.blocks || []).filter((item) => {
     const spec = item?.spec || item?.package || item || {};
@@ -983,9 +1018,8 @@ function neededResources(draft) {
 function autoSelectResources(draft) {
   // Tick every exact icon, picture and font version the chosen blocks need.
   const needed = neededResources(draft);
-  const choose = (list, key) => [...list.filter((item) => item.split('@')[0] !== key.split('@')[0]), key];
-  for (const key of needed.icons.keys()) draft.icons = choose(draft.icons, key);
-  for (const key of needed.pictures.keys()) draft.pictures = choose(draft.pictures || [], key);
+  draft.icons = [...needed.icons.keys()];
+  draft.pictures = [...needed.pictures.keys()];
   const fonts = formatV2Catalog()?.fonts || [];
   const comic = fonts.find((item) => recordRef(item)?.id === 'comic-neue') || fonts[0];
   const fallback = comic ? refKeyValue(comic) : '';
@@ -1010,18 +1044,17 @@ function formatV2StepBody(step, draft) {
   step = FORMAT_STEP_BODY[step] || step;
   const catalog = formatV2Catalog(), capabilities = catalog?.capabilities || {};
   if (step === 1) return `<div class="form-grid"><label class="field">Format ID<small>Lowercase letters, numbers and hyphens. Reuse this ID to create a protected new version.</small><input id="format-id" value="${safe(draft.id)}" pattern="[a-z][a-z0-9-]*" maxlength="64" required></label><label class="field">Name shown in Studio<input id="format-label" value="${safe(draft.label)}" maxlength="100" required></label><label class="field field-wide">What kind of workbook is this?<textarea id="format-description" rows="3" maxlength="1000" required>${safe(draft.description)}</textarea></label><label class="field field-wide">Reader age<small>Sets text size, writing-line spacing, and answer-box size for every page.</small><select id="format-age-band">${Object.entries(FORMAT_AGE_BANDS).map(([band,label]) => `<option value="${safe(band)}" ${(draft.page.age_band || '7-9') === band ? 'selected' : ''}>${safe(label)}</option>`).join('')}</select></label></div><fieldset class="format-fieldset"><legend>Print sizes this format supports</legend>${(capabilities.supported_trims || ['6x9','8.5x11']).map((trim) => `<label class="format-choice"><input type="checkbox" data-format-trim value="${safe(trim)}" ${draft.trims.includes(trim) ? 'checked' : ''}><span><strong>${trim === '6x9' ? '6 × 9 inches' : '8.5 × 11 inches'}</strong><small>Studio will privately test this exact trim.</small></span></label>`).join('')}</fieldset>`;
-  if (step === 2) {
-    const needed = neededResources(draft);
-    return `<div class="format-gate-note"><strong>Studio ticked what your blocks need.</strong><span>${needed.icons.size || needed.pictures.size ? `Your ${draft.blocks.length} block${draft.blocks.length === 1 ? '' : 's'} use ${needed.icons.size} icon${needed.icons.size === 1 ? '' : 's'} and ${needed.pictures.size} picture${needed.pictures.size === 1 ? '' : 's'}; they are already selected and marked "needed by".` : 'Your blocks need no icons or pictures.'} Add more only if you want them; Comic Neue is chosen for the text.</span></div><div class="format-resource-grid"><fieldset class="format-fieldset"><legend>Small instruction icons</legend>${searchBox('format-icon-search','Search icons…').replace('<input ','<input data-choice-search ')}${choiceSummary()}<div class="format-choice-list">${formatV2CheckList(catalog.icons,draft.icons,'icon','Upload icons under Images → Icons if a block needs them.',needed.icons)}</div></fieldset><fieldset class="format-fieldset"><legend>Workbook pictures</legend>${searchBox('format-picture-search','Search pictures…').replace('<input ','<input data-choice-search ')}${choiceSummary()}<div class="format-choice-list">${formatV2CheckList(formatPictures(),draft.pictures,'picture','Upload PNG pictures under Images → Pictures if a block needs them.',needed.pictures)}</div></fieldset><fieldset class="format-fieldset format-font-panel"><legend>Fonts embedded in the PDF</legend><label class="field">Body font<select id="format-body-font">${formatV2Options(catalog.fonts,draft.fonts.body,'Choose the body font')}</select></label><label class="field">Heading font<select id="format-heading-font">${formatV2Options(catalog.fonts,draft.fonts.heading,'Choose the heading font')}</select></label><div class="format-upload"><strong>Upload another font</strong><div class="form-grid"><label class="field">Font ID<input id="format-font-id" pattern="[a-z][a-z0-9-]*" placeholder="my-readable-font"></label><label class="field">Font name<input id="format-font-label" placeholder="My Readable Font"></label><label class="field field-wide">TTF or OTF file<input id="format-font-file" type="file" accept=".ttf,.otf,font/ttf,font/otf"></label></div><button class="button" id="format-upload-font" type="button">Validate and add font</button></div></fieldset></div>`;
-  }
   if (step === 3) {
-    const compatible = blocksForAge(draft), allV2 = (catalog.blocks || []).filter((item) => {
+    const forAge = blocksForAge(draft), compatible = forAge.filter(resourcesAvailable);
+    const hidden = forAge.filter((item) => !resourcesAvailable(item));
+    const allV2 = (catalog.blocks || []).filter((item) => {
       const spec = item?.spec || item?.package || item || {};
       return spec.schema_version === undefined || spec.schema_version === 2;
     });
     const compatibleKeys = new Set(compatible.map(refKeyValue));
-    const unavailable = allV2.filter((item) => !compatibleKeys.has(refKeyValue(item)));
-    return `<div class="format-gate-note"><strong>Choose the activities first.</strong><span>In the next step Studio ticks every icon, picture and font these blocks need for you.${unavailable.length ? ` ${unavailable.length} saved block${unavailable.length === 1 ? ' does' : 's do'} not fit ages ${safe(draft.page.age_band || '7-9')} and ${unavailable.length === 1 ? 'is' : 'are'} listed at the bottom.` : ''}</span></div><fieldset class="format-fieldset"><legend>Activities allowed in this format</legend>${searchBox('format-block-search','Search blocks…').replace('<input ','<input data-choice-search ')}${choiceSummary()}<div class="format-choice-list">${formatV2CheckList(compatible,draft.blocks,'block','No saved block fits this reader age yet. Add starter or classic blocks, or make one in Block Lab.')}</div></fieldset>${unavailableFormatBlocks(unavailable,draft)}<p class="muted">A page always uses exactly 15 units: five 1/5-page blocks, three 1/3-page blocks, or one full-page block.</p>`;
+    const hiddenKeys = new Set(hidden.map(refKeyValue));
+    const unavailable = allV2.filter((item) => !compatibleKeys.has(refKeyValue(item)) && !hiddenKeys.has(refKeyValue(item)));
+    return `<div class="format-gate-note"><strong>Choose the activities for this book.</strong><span>Studio adds every icon and picture these blocks need for you.${unavailable.length ? ` ${unavailable.length} saved block${unavailable.length === 1 ? ' does' : 's do'} not fit ages ${safe(draft.page.age_band || '7-9')} and ${unavailable.length === 1 ? 'is' : 'are'} listed at the bottom.` : ''}</span></div><fieldset class="format-fieldset"><legend>Activities allowed in this format</legend>${searchBox('format-block-search','Search blocks…').replace('<input ','<input data-choice-search ')}${choiceSummary()}<div class="format-choice-list">${formatV2CheckList(compatible,draft.blocks,'block','No saved block fits this reader age yet. Add starter or classic blocks, or make one in Block Lab.')}</div></fieldset>${hidden.length ? `<details class="format-unavailable"><summary>${hidden.length} block${hidden.length === 1 ? ' is' : 's are'} hidden because an icon, picture or font ${hidden.length === 1 ? 'it needs is' : 'they need is'} missing or switched off</summary><p>Open Library → Blocks (orange items) or Images to fix them.</p><div>${hidden.map((item) => `<article><strong>${safe(recordLabel(item))}</strong><small>${safe(recordRef(item)?.id)} · missing ${safe(missingFromLibrary(item).join(', ') || 'a resource')}</small></article>`).join('')}</div></details>` : ''}${unavailableFormatBlocks(unavailable,draft)}<p class="muted">A page always uses exactly 15 units: five 1/5-page blocks, three 1/3-page blocks, or one full-page block.</p>`;
   }
   if (step === 4) {
     const templates = capabilities.trusted_title_templates || ['centered','centered-hero','playful-grid'];
@@ -1035,7 +1068,7 @@ function formatV2StepBody(step, draft) {
     return `<fieldset class="format-fieldset"><legend>How should difficulty change?</legend>${modes.map((mode) => `<label class="format-mode"><input type="radio" name="format-progression-mode" value="${mode.id}" ${draft.progression.mode === mode.id ? 'checked' : ''}><span><strong>${mode.name}</strong><small>${mode.help}</small></span></label>`).join('')}</fieldset>${custom}`;
   }
   const payload = buildFormatV2Payload(draft);
-  return `<div class="format-review"><div class="format-protection"><strong>Existing books remain unchanged.</strong><span>Activation creates an immutable version. Books already created stay pinned to the exact format, blocks, icons, pictures, fonts, and title assets they used.</span><span>New versions use the current page design: every activity page prints its section title and page number, and the book opens with the full copyright page, a complete table of contents, and the introduction.</span></div><div class="form-grid"><label class="field">Heading color<input id="format-heading-color" type="color" value="${safe(draft.theme.heading_color)}"></label><label class="field">Rule color<input id="format-rule-color" type="color" value="${safe(draft.theme.rule_color)}"></label><label class="field">Accent color<input id="format-accent-color" type="color" value="${safe(draft.theme.accent_color)}"></label><label class="field">Space between blocks (points)<input id="format-slot-padding" type="number" min="0" max="18" step="1" value="${safe(draft.page.slot_padding_pt)}"></label><label class="field">Block frame<select id="format-block-style">${Object.entries(FORMAT_BLOCK_STYLES).map(([style,label]) => `<option value="${safe(style)}" ${(draft.theme.block_style || 'card') === style ? 'selected' : ''}>${safe(label)}</option>`).join('')}</select></label></div><dl class="format-summary"><div><dt>Print sizes</dt><dd>${safe(draft.trims.join(', '))}</dd></div><div><dt>Reader age</dt><dd>${safe(FORMAT_AGE_BANDS[draft.page.age_band || '7-9'])}</dd></div><div><dt>Resources</dt><dd>${draft.icons.length} icons · ${(draft.pictures || []).length} pictures · 2 fonts</dd></div><div><dt>Activities</dt><dd>${draft.blocks.length} block${draft.blocks.length === 1 ? '' : 's'}</dd></div><div><dt>Title</dt><dd>${safe(draft.title.mode === 'pdf' ? 'Uploaded PDF per trim' : draft.title.template)}</dd></div><div><dt>Progression</dt><dd>${safe(draft.progression.mode.replaceAll('-',' '))}</dd></div></dl><details><summary>Technical manifest preview</summary><pre>${safe(JSON.stringify(payload.spec,null,2))}</pre></details><button class="button button-primary format-activate" id="format-v2-activate" type="button" data-task-key="format-publish:${safe(draft.id)}">Run private print test & activate</button></div>`;
+  return `<div class="format-review"><div class="format-protection"><strong>Existing books remain unchanged.</strong><span>Activation creates an immutable version. Books already created stay pinned to the exact format, blocks, icons, pictures, fonts, and title assets they used.</span><span>New versions use the current page design: every activity page prints its section title and page number, and the book opens with the full copyright page, a complete table of contents, and the introduction.</span></div>${fontPanel(catalog, draft)}<div class="form-grid"><label class="field">Heading color<input id="format-heading-color" type="color" value="${safe(draft.theme.heading_color)}"></label><label class="field">Rule color<input id="format-rule-color" type="color" value="${safe(draft.theme.rule_color)}"></label><label class="field">Accent color<input id="format-accent-color" type="color" value="${safe(draft.theme.accent_color)}"></label><label class="field">Space between blocks (points)<input id="format-slot-padding" type="number" min="0" max="18" step="1" value="${safe(draft.page.slot_padding_pt)}"></label><label class="field">Block frame<select id="format-block-style">${Object.entries(FORMAT_BLOCK_STYLES).map(([style,label]) => `<option value="${safe(style)}" ${(draft.theme.block_style || 'card') === style ? 'selected' : ''}>${safe(label)}</option>`).join('')}</select></label></div><dl class="format-summary"><div><dt>Print sizes</dt><dd>${safe(draft.trims.join(', '))}</dd></div><div><dt>Reader age</dt><dd>${safe(FORMAT_AGE_BANDS[draft.page.age_band || '7-9'])}</dd></div><div><dt>Resources (added from your blocks)</dt><dd>${draft.icons.length} icons · ${(draft.pictures || []).length} pictures · 2 fonts</dd></div><div><dt>Activities</dt><dd>${draft.blocks.length} block${draft.blocks.length === 1 ? '' : 's'}</dd></div><div><dt>Title</dt><dd>${safe(draft.title.mode === 'pdf' ? 'Uploaded PDF per trim' : draft.title.template)}</dd></div><div><dt>Progression</dt><dd>${safe(draft.progression.mode.replaceAll('-',' '))}</dd></div></dl><details><summary>Technical manifest preview</summary><pre>${safe(JSON.stringify(payload.spec,null,2))}</pre></details><button class="button button-primary format-activate" id="format-v2-activate" type="button" data-task-key="format-publish:${safe(draft.id)}">Run private print test & activate</button></div>`;
 }
 function formatPhaseEditor(phase, index, draft) {
   const selected = new Set(phase.block_ids || []);
@@ -1043,9 +1076,9 @@ function formatPhaseEditor(phase, index, draft) {
 }
 function formatV2WizardEditor() {
   const draft = formatV2Draft(), step = state.formatV2Wizard.step;
-  const names = ['Basics','Blocks','Resources','Title page','Progression','Review'];
+  const names = FORMAT_STEP_NAMES;
   const back = editingLibrary() ? '<button class="button button-small editor-back" id="format-v2-exit" type="button">← Back to formats</button>' : '';
-  return `<section class="card library-editor format-wizard">${back}<span class="eyebrow">BOOK FORMAT BUILDER</span><h2>${draft.id ? `New protected version of ${safe(draft.label || draft.id)}` : 'Create a Book Format'}</h2><p>Build the inside of a book in six guided steps. Studio blocks missing assets and print problems before activation. Existing books stay pinned to their exact format version.</p><ol class="format-steps">${names.map((name,index) => `<li class="${index + 1 === step ? 'current' : index + 1 < step ? 'done' : ''}"><span>${index + 1 < step ? '✓' : index + 1}</span>${safe(name)}</li>`).join('')}</ol><form id="format-v2-form" data-step="${step}">${formatV2StepBody(step,draft)}<div class="format-wizard-actions">${step > 1 ? '<button class="button" id="format-v2-back" type="button">← Back</button>' : '<span></span>'}${step < 6 ? '<button class="button button-primary" id="format-v2-next" type="button">Continue →</button>' : ''}</div></form></section>`;
+  return `<section class="card library-editor format-wizard">${back}<span class="eyebrow">BOOK FORMAT BUILDER</span><h2>${draft.id ? `New protected version of ${safe(draft.label || draft.id)}` : 'Create a Book Format'}</h2><p>Build the inside of a book in five guided steps. Studio blocks missing assets and print problems before activation. Existing books stay pinned to their exact format version.</p><ol class="format-steps">${names.map((name,index) => `<li class="${index + 1 === step ? 'current' : index + 1 < step ? 'done' : ''}"><span>${index + 1 < step ? '✓' : index + 1}</span>${safe(name)}</li>`).join('')}</ol><form id="format-v2-form" data-step="${step}">${formatV2StepBody(step,draft)}<div class="format-wizard-actions">${step > 1 ? '<button class="button" id="format-v2-back" type="button">← Back</button>' : '<span></span>'}${step < names.length ? '<button class="button button-primary" id="format-v2-next" type="button">Continue →</button>' : ''}</div></form></section>`;
 }
 function itemAttention(kind, item) {
   // Orange: needs a new print test before new designs can use it.
@@ -1282,12 +1315,9 @@ function captureFormatV2Step() {
     draft.description = $('#format-description').value.trim();
     draft.page.age_band = $('#format-age-band').value;
     draft.trims = [...document.querySelectorAll('[data-format-trim]:checked')].map((input) => input.value);
-  } else if (step === 2) {
-    draft.icons = [...document.querySelectorAll('[data-format-icon]:checked')].map((input) => input.value);
-    draft.pictures = [...document.querySelectorAll('[data-format-picture]:checked')].map((input) => input.value);
-    draft.fonts = {body:$('#format-body-font').value, heading:$('#format-heading-font').value};
   } else if (step === 3) {
     draft.blocks = [...document.querySelectorAll('[data-format-block]:checked')].map((input) => input.value);
+    autoSelectResources(draft);
   } else if (step === 4) {
     draft.title.mode = document.querySelector('[name="format-title-mode"]:checked')?.value || 'dynamic';
     if ($('#format-title-template')) draft.title.template = $('#format-title-template').value;
@@ -1303,6 +1333,7 @@ function captureFormatV2Step() {
       block_ids:[...element.querySelectorAll('[data-phase-block]:checked')].map((input) => input.value)
     }));
   } else if (step === 6) {
+    if ($('#format-body-font')) draft.fonts = {body:$('#format-body-font').value, heading:$('#format-heading-font').value};
     draft.theme = {heading_color:$('#format-heading-color').value, rule_color:$('#format-rule-color').value, accent_color:$('#format-accent-color').value, block_style:$('#format-block-style').value};
     draft.page.slot_padding_pt = Number($('#format-slot-padding').value);
   }
@@ -1314,18 +1345,9 @@ function validateFormatV2Step(step, draft) {
     if (!draft.label || !draft.description) return 'Enter the format name and what the workbook is for.';
     if (!draft.trims.length) return 'Choose at least one print size.';
   }
-  if (step === 2) {
-    if (!draft.fonts.body || !draft.fonts.heading) return 'Choose both a body font and a heading font.';
-    const compatible = new Set(compatibleFormatBlocks(draft).map(refKeyValue));
-    const problems = draft.blocks.filter((key) => !compatible.has(key)).map((key) => {
-      const record = findV2Record('blocks', key);
-      return `${recordLabel(record || {id:key.split('@')[0]})} needs ${missingBlockResources(record || {}, draft).join(', ') || 'a reader age this format uses'}`;
-    });
-    if (problems.length) return `Tick these again (they were unticked) or remove the block in the Blocks step:\n${problems.join('\n')}`;
-  }
   if (step === 3) {
     if (!draft.blocks.length) return 'Choose at least one block.';
-    const fits = new Set(blocksForAge(draft).map(refKeyValue));
+    const fits = new Set(blocksForAge(draft).filter(resourcesAvailable).map(refKeyValue));
     const wrong = draft.blocks.filter((key) => !fits.has(key));
     if (wrong.length) return `These blocks do not fit ages ${draft.page.age_band || '7-9'}: ${wrong.map((key) => recordLabel(findV2Record('blocks', key) || {id:key.split('@')[0]})).join(', ')}. Untick them or choose another reader age in Basics.`;
   }
@@ -1468,10 +1490,13 @@ async function activateFormatV2() {
   const form = $('#format-v2-form');
   if (form && !form.reportValidity()) return;
   captureFormatV2Step(); const draft = formatV2Draft();
-  for (let step=1; step<=5; step += 1) {
+  autoSelectResources(draft);
+  for (let step=1; step<FORMAT_STEP_NAMES.length; step += 1) {
     const message = validateFormatV2Step(step,draft);
     if (message) { libraryFailure(message); return; }
   }
+  const problem = resourceProblem(draft);
+  if (problem) { libraryFailure(problem); return; }
   const payload = buildFormatV2Payload(draft), button = $('#format-v2-activate');
   button.disabled = true; button.textContent = 'Testing every block, trim and print rule…'; state.libraryError = '';
   try {
