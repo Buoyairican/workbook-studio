@@ -33,21 +33,24 @@ Studio validates the whole batch, preserves the previous answer in a versioned
 repair copy, and lets you try the PDF again without starting the book over.
 Front-matter overflow is identified separately; it is not a content batch.
 
-Open **Guided Library** to create versioned icons, blocks, and whole-book
-categories without editing code. Create optional icons first, then blocks,
-then a category. **Validate, test & activate** checks each definition before
-publishing an immutable version. Enabled, currently proved categories appear
-in the New Workbook form. Disabling hides a version from new designs without
-changing existing books; removal is refused while a category or book still
-depends on it. **Fork with another category** creates a new project and
-regenerates its plan and content while leaving the source book unchanged.
+Open **Studio Library** to create versioned icons, blocks, and whole-book
+formats without editing Python. Import up to 50 SVG icons at once; filenames
+such as `apple-something.svg` become **Apple Something** automatically. Block
+Lab generates a complete prompt for ChatGPT or another model and accepts the
+returned declarative package in one-fifth, one-third, or full-page size. It can
+compose reviewed primitives into custom and borderless layouts without running
+model-generated code.
 
-The guided block designer is deliberately constrained to exactly three
-reviewed, one-block-per-page templates: Writing practice, Multiple choice, and
-Count icons. It does not accept arbitrary prompts, layouts, HTML, CSS,
-JavaScript, or Python. New puzzle mechanics and custom renderers still require
-a code-reviewed Python extension and tests. See
-[Extending Workbook Studio](docs/EXTENDING.md) for both paths.
+The six-step **Book Format Builder** then selects exact icons, fonts and blocks;
+chooses a trusted title layout or validated first-page PDF; defines difficulty
+progression; and privately builds and preflights every selected print size
+before activation. Enabled, currently proved formats appear in the New
+Workbook form. Disable affects only new books, and removal is refused while a
+book or format depends on that exact version. **Fork with another category**
+regenerates a copy while leaving the source book unchanged. The older
+three-template Guided V1 tool remains only for maintaining earlier formats.
+See [Block Lab V2](docs/BLOCK_LAB_V2.md) for daily use and
+[Extending Workbook Studio](docs/EXTENDING.md) for the architecture boundary.
 
 For convenience, right-click the launcher and choose **Create shortcut**; you
 can move that shortcut to your desktop. Initial installation may take several
@@ -261,11 +264,11 @@ need a separate commercial licence bought for each book.
 
 Keep both licence files in the repo. That is the whole obligation.
 
-Uploaded Guided Library icons are separate. Studio accepts only a fixed list
+Uploaded Guided Library icons and V2 workbook pictures are separate. Studio accepts only a fixed list
 of license identifiers and prints supplied license, attribution, and source
 metadata on the copyright page, but it cannot establish ownership or legal
 permission. You remain responsible for having the right to use and sell every
-uploaded icon. CC-BY and CC-BY-SA entries require attribution.
+uploaded asset. CC-BY and CC-BY-SA entries require attribution.
 
 The one thing to guard is **font substitution**. Comic Neue covers Latin-1 and
 common punctuation and nothing else. A star, a heart or a `→` in any text
@@ -273,8 +276,11 @@ field does not print as that character: Chromium quietly substitutes a
 fallback face for the single glyph and embeds a second font in the interior.
 The preflight line `one interior font` catches it, `code-breaker` symbols are
 restricted to typed ASCII in the schema, and a test asserts no renderer emits
-a glyph the font lacks. Pictures come from the icon sprite, never from a
-character.
+a glyph the font lacks. Legacy symbol pictures come from the icon sprite, never
+from a character. V2 activity artwork comes from exact-version transparent PNG
+pictures in **Studio Library → Images → Pictures**; Studio normalizes each
+accepted upload to a safe 1024 × 1024 canvas and embeds its bytes directly in
+the print document.
 
 ## The dashed guide lines
 

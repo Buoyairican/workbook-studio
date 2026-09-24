@@ -1,0 +1,210 @@
+# Block Lab V2
+
+Block Lab is the safe, copy/paste authoring path for new printable activity
+blocks. It does not call an LLM and it does not execute code returned by one.
+Studio generates exact instructions; you can paste them into ChatGPT or another
+model, then paste the returned Workbook Block Package back into Studio.
+
+Block Lab is connected to the V2 **Book Format Builder**. A saved block is shown
+as a **Validated package** and can be selected in a new format once all of its
+exact icon and picture dependencies are selected. A complete format is activated only after
+Studio privately builds and preflights representative books for every selected
+trim. Guided V1 remains available only to maintain older constrained formats.
+
+## Import images
+
+Open **Studio Library**, then **Images**. Choose exactly one of its two
+subviews:
+
+- **Icons** is for small, simple SVG symbols used for instructions and compact
+  marks. The built-in Lucide catalog also lives here.
+- **Pictures** is for larger object artwork such as a cat, hat, book, or apple.
+  These are transparent PNG files used by activity blocks.
+
+The two catalogs are deliberately separate and Studio displays only the chosen
+subview.
+
+### Import icons
+
+1. Open **Studio Library**, then **Icons**.
+2. Under **Upload many icons**, choose up to 50 SVG files. Each file may be up
+   to 64 KiB.
+3. Choose the shared license and enter attribution/source information when
+   required.
+4. Select **Validate and import**.
+
+Studio derives identity from each filename. For example,
+`apple-something.svg` becomes ID `apple-something`, display name **Apple
+Something**, and search keywords `apple` and `something`. Spaces, underscores,
+and other separators are normalized. A name beginning with a number receives
+an `icon-` prefix.
+
+Every SVG is sanitized and checked for visible printable artwork. Good files
+are still imported when another selected file fails; Studio lists each failure
+with its filename and reason. Selecting a filename whose derived ID already
+exists creates the next immutable version. Two files in the same import that
+derive the same ID are reported as a collision instead of overwriting one
+another.
+
+The **Built-in Lucide icons** section lists the installed read-only catalog.
+Both those icons and active uploaded icons are included in Block Lab's generated
+instructions. The built-in Lucide catalog is part of the application; do not
+copy or edit it inside the Studio Library.
+
+### Import pictures
+
+1. Open **Images**, then **Pictures**.
+2. Choose up to 50 transparent PNG files and state their license/source.
+3. Select **Validate and import**.
+
+Studio derives the ID and display name from the filename in the same way as an
+icon: `apple-something.png` becomes `apple-something` and **Apple Something**.
+The upload must be a genuine, single-frame PNG with real transparency and
+visible printable content. It must be at least 256 × 256 pixels, no larger than
+16 MiB, no side longer than 8192 pixels, and no more than 25 million source
+pixels. An opaque background, invisible image, damaged file, animation, or
+disguised non-PNG is rejected before any book renders.
+
+Every accepted picture is re-encoded as a metadata-free RGBA PNG on a
+transparent 1024 × 1024 canvas. Larger artwork is reduced proportionally and
+centered; smaller artwork is centered without being enlarged. Studio never
+stretches or crops it. Quality warnings identify unusually heavy ink, a very
+small subject, excessive translucency, or artwork too near an edge. A thumbnail
+shows the exact stored version.
+
+Use **Disable for new designs** to hide one exact picture version from future
+Block Lab prompts and Book Formats; already-pinned blocks, formats, and books
+still resolve it. **Enable for new designs** verifies the retained PNG before
+offering it again. **Remove** is dependency-aware and is refused while any
+block or Book Format references that exact version. A removed version number is
+permanently reserved and is never reused.
+
+## Create a block without an API
+
+1. Open **Studio Library**, then **Blocks**.
+2. Enter a lowercase ID such as `identify-feeling` and a name shown in Studio.
+3. Choose **Small · 1/5 page**, **Medium · 1/3 page**, or **Full page**.
+4. Describe what the child should do. Describe the activity, not JSON or code.
+5. Select **Create instructions for ChatGPT**.
+6. Copy the generated instructions into ChatGPT or another model.
+7. Ask that model to return only the requested JSON object.
+8. Paste the complete answer under **Paste the block package returned by the
+   AI**, then select **Validate, test and save block**.
+
+The generated prompt contains the exact 6x9 and 8.5x11 content boxes, margins,
+slot height, font/icon/picture/spacing tokens, supported layout primitives,
+installed icons, pictures and fonts, content-schema rules, answer rules, and required minimum,
+normal, and maximum fixtures. It is deterministic and requires no API key.
+
+Block Lab includes the complete active icon and picture catalogue; it never
+silently samples or drops assets. Each asset type supports up to 4,096 entries,
+with a final 4,000,000-character prompt safety bound. If an unusually verbose
+catalogue reaches that resource bound, Studio stops before creating the prompt
+and asks you to disable unused assets. Exact ID and version validation remains
+unchanged when the generated package is imported.
+
+Studio accepts a plain JSON object or a single fenced JSON answer. If validation
+fails, the diagnostic names the exact JSON path, what is wrong, and a correction
+hint when one is available. Generate a fresh prompt before importing a revised
+version so its immutable version number is current.
+
+## Sizes and page units
+
+The printable content area is divided into 15 vertical units:
+
+- `one_fifth` is 3 units.
+- `one_third` is 5 units.
+- `full` is 15 units.
+
+These are shares of the usable content box after print margins, not shares of
+the raw paper height. The prompt supplies the resulting physical dimensions for
+both trims. On import, Studio validates the package and its fixtures, checks all
+asset references and semantic rules, renders the maximum fixture in a real
+browser, and rejects horizontal or vertical overflow on either trim.
+
+The block-level proof is intentionally only the first gate. It proves the block
+package and its maximum fixture. The Book Format Builder then runs the second,
+whole-book gate: it composes 15-unit pages, renders the selected title path,
+embeds the exact fonts and assets, builds representative PDFs for every trim,
+and checks page size, page count, fonts, margins, missing assets, and overflow.
+Only a format that passes that complete proof is available for a new workbook.
+
+## Build a whole Book Format
+
+1. Open **Studio Library**, then **Book Formats**.
+2. Enter the format's name, ID, description, supported print sizes, and page
+   count range.
+3. Select the exact icon and picture versions and choose a body and heading
+   font. You can upload a static TTF or OTF font from this step.
+4. Select compatible V2 blocks. Studio hides blocks whose exact dependencies
+   were not selected.
+5. Choose a trusted Studio title layout, or upload one exact one-page PDF for
+   each selected trim. Uploaded title PDFs must match the trim and have all
+   fonts embedded.
+6. Choose flat, easy-to-hard, or custom progression. A custom progression can
+   assign blocks, difficulty, and page weight to each phase.
+7. Review the theme and spacing, then choose **Run private print test &
+   activate**.
+
+Changing a format creates a new immutable version. Disable hides a version from
+new books. Remove is refused while any book or other stored definition still
+needs the exact version.
+
+## Borderless and custom layouts
+
+V2 is not a three-template system. A package may compose the approved layout
+primitives—stacks, rows, grids, boxes, text, icons, pictures, writing lines, choices,
+repeaters, dividers, and spacers—in different arrangements. For example, a
+layout can use `border: "none"` and `background: "transparent"` for a
+borderless activity. The generated instructions contain the complete current
+component and style-token catalog.
+
+The safe `picture` primitive references an exact installed picture ID; block
+JSON cannot contain a filename, path, URL, data URL, or raw PNG bytes. Its fit
+mode is always `contain`, and its size is one of `xs`, `sm`, `md`, `lg`, or
+`xl` (36, 54, 72, 96, or 144 points). This keeps model-generated packages from
+cropping artwork or bypassing the versioned asset library.
+
+Packages may not contain raw HTML, CSS, SVG paths, JavaScript, Python, external
+URLs, filesystem paths, or arbitrary measurements. Unknown fields,
+capabilities, and assets fail closed. If a future activity needs a genuinely
+new primitive, that primitive must be implemented and tested once in the Block
+Package SDK; older packages remain pinned to their existing contract.
+
+This boundary prevents pasted model output from reading files, accessing the
+network, changing the renderer, or silently affecting another block.
+
+## Storage and version protection
+
+Studio stores Guided V1 definitions beneath:
+
+```text
+book/.studio-library/
+  definitions/icon/<id>/v00000001.json
+  definitions/block/<id>/v00000001.json
+  state/...
+  receipts/...
+```
+
+V2 blocks, fonts, title PDFs, Book Formats, proof receipts, and retained asset
+blobs live separately beneath:
+
+```text
+book/.studio-library-v2/
+  definitions/...
+  assets/...
+  receipts/...
+  state/...
+```
+
+Treat these as Studio-owned files; use the UI rather than editing them by hand.
+Published definitions are immutable. Reusing an ID creates version 2, version
+3, and so on. Existing books keep their exact pinned definitions, and the
+classic renderer and Guided V1 formats are not modified by importing a V2
+package.
+
+The older **three-template block tool** remains visible only for existing
+Guided V1 Book Formats. Use Block Lab and the V2 Book Format Builder for new
+designs. The V2 boundary remains declarative: it does not execute Python,
+JavaScript, HTML, CSS, or SVG paths returned by an AI. A genuinely new layout
+primitive still requires one reviewed SDK implementation and tests.

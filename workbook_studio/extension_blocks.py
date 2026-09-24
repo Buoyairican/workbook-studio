@@ -110,6 +110,13 @@ class _PassiveHtmlCheck(HTMLParser):
                     and re.fullmatch(r"#[A-Za-z][A-Za-z0-9_-]*", value)):
                 # Versioned icon sprites are local SVG fragments, never URLs.
                 continue
+            if (tag == "img" and name == "src" and isinstance(value, str)
+                    and len(value) <= 16_000_000
+                    and re.fullmatch(r"data:image/png;base64,[A-Za-z0-9+/]+={0,2}", value)):
+                # V2 picture renderers inject only normalized, immutable PNG
+                # bytes. Network URLs, paths, SVG data and arbitrary data
+                # media types remain forbidden.
+                continue
             if name.startswith("on") or name in self._url_attributes or name == "style":
                 raise ValueError(f"Dynamic HTML attribute is not allowed: {name}")
 

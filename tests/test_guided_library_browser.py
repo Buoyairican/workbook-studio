@@ -1,121 +1,110 @@
-"""A personal user can build and safely manage formats without editing Python."""
+"""Legacy Guided definitions stay usable without exposing retired builders."""
 from __future__ import annotations
 
 from playwright.sync_api import sync_playwright
 
 from test_workbook_webapp import running_app
 from workbook_studio import BookSpec, WorkbookService
+from workbook_studio.definitions import default_registry
+from workbook_studio.guided_manager import GuidedManager
 
 
-SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>'
+def _legacy_block() -> dict:
+    return {
+        "id": "write", "order": 1, "template": "writing-lines",
+        "settings": {
+            "lines": 4, "line_style": "solid", "spacing": "compact",
+            "max_prompt_chars": 80,
+        },
+    }
 
 
-def test_guided_library_full_browser_workflow(tmp_path, monkeypatch):
-    root = tmp_path / "books"
-    source = WorkbookService(root).create_project(BookSpec(
-        niche="writing", title="Original workbook", author="A. Author",
+def _legacy_category() -> dict:
+    return {
+        "description": "A protected legacy writing workbook.",
+        "blocks": [{"id": "write", "version": 1}],
+        "icons": [],
+        "theme": {"heading_color": "#111111", "rule_color": "#333333"},
+    }
+
+
+def _legacy_spec(title: str) -> BookSpec:
+    return BookSpec(
+        niche="writing", title=title, author="A. Author",
         audience="ages 7-9", pages=24, year=2026,
-    ))
-    proofs = []
+        category_id="guided-writing", category_version=1,
+        style_id="guided-guided-writing", style_version=1,
+    )
+
+
+def _seed_legacy_library(root, monkeypatch) -> None:
+    """Publish old schema-one data without driving its retired browser UI."""
+    manager = GuidedManager(root, default_registry())
+    monkeypatch.setattr(manager, "_proof_components", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "workbook_studio.guided_catalog.proof_category",
-        lambda category, style: proofs.append(category.key) or {"trims": {}},
+        lambda category, style: {"trims": {}},
     )
+    manager.publish("block", "write", "Writing lines", _legacy_block())
+    manager.publish(
+        "category", "guided-writing", "Guided writing", _legacy_category(),
+    )
+
+
+def test_legacy_definitions_resolve_but_retired_authoring_ui_is_hidden(
+        tmp_path, monkeypatch):
+    root = tmp_path / "books"
+    _seed_legacy_library(root, monkeypatch)
+
+    # Existing books remain pinned to and resolvable through their protected
+    # legacy definition. The active definition also remains a valid choice for
+    # another book; only its retired authoring surface is removed.
+    service = WorkbookService(root)
+    existing = service.create_project(_legacy_spec("Existing guided book"))
+    assert service.snapshot(existing.project_id).project_id == existing.project_id
+    created = service.create_project(_legacy_spec("Another guided book"))
+    assert service.snapshot(created.project_id).project_id == created.project_id
+
     with running_app(root) as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page()
             page.goto(base)
-            page.locator("#open-library").click()
-            page.locator("#library-form").wait_for()
 
-            page.locator('#library-form input[name="id"]').fill("dot")
-            page.locator('#library-form input[name="label"]').fill("Dot")
-            page.locator('#library-svg-file').set_input_files({
-                "name": "dot.svg", "mimeType": "image/svg+xml", "buffer": SVG.encode(),
-            })
-            page.locator('#library-form input[name="keywords"]').fill("shape, count")
-            page.locator('#library-form select[name="license"]').select_option("LicenseRef-UserOwned")
-            page.locator('#library-form button[type="submit"]').click()
-            page.get_by_text("Dot v1", exact=False).wait_for()
-
-            page.locator('[data-library-tab="blocks"]').click()
-            page.locator('#library-form input[name="id"]').fill("write")
-            page.locator('#library-form input[name="label"]').fill("Writing lines")
-            page.locator('#library-form button[type="submit"]').click()
-            page.get_by_text("Writing lines v1", exact=False).wait_for()
-
-            # Clone means version, not overwrite.
-            page.locator('[data-library-clone="write@1"]').click()
-            page.locator('[data-setting="lines"]').fill("6")
-            page.locator('#library-form button[type="submit"]').click()
-            page.locator('[data-library-clone="write@2"]').wait_for()
-            assert page.locator('[data-library-clone="write@1"]').count() == 1
-
-            page.locator('#library-clear').click()
-            page.locator('#library-form input[name="id"]').fill("quiz")
-            page.locator('#library-form input[name="label"]').fill("Quick quiz")
-            page.locator('#library-template').select_option("multiple-choice")
-            page.locator('#library-form button[type="submit"]').click()
-            page.get_by_text("Quick quiz v1", exact=False).wait_for()
-
-            page.locator('#library-clear').click()
-            page.locator('#library-form input[name="id"]').fill("count-dots")
-            page.locator('#library-form input[name="label"]').fill("Count dots")
-            page.locator('#library-template').select_option("icon-count")
-            page.locator('[data-setting="icon"]').select_option("dot")
-            page.locator('#library-form button[type="submit"]').click()
-            page.get_by_text("Count dots v1", exact=False).wait_for()
-
-            page.locator('[data-library-tab="categories"]').click()
-            page.locator('#library-form input[name="id"]').fill("guided-writing")
-            page.locator('#library-form input[name="label"]').fill("Guided writing")
-            page.locator('#library-form input[name="description"]').fill(
-                "A guided writing workbook.",
-            )
-            page.locator('#library-form button[type="submit"]').click()
-            page.get_by_text("Guided writing v1", exact=False).wait_for()
-            assert proofs[-1] == ("guided-writing", 1)
-            assert proofs.count(("guided-writing", 1)) == 1
-
-            # Enabled category becomes a normal new-book choice.
+            # The backend still offers the active legacy format when starting
+            # a book, and resolves its paired protected print style.
             page.locator("#new-book").click()
             page.locator("#category-select").select_option("guided-writing@1")
-            assert page.locator("#style-select").input_value() == "guided-guided-writing@1"
+            assert page.locator("#style-select").input_value() == (
+                "guided-guided-writing@1"
+            )
             page.locator("#cancel-dialog").click()
 
-            # A category swap creates a copy and preserves the source.
-            page.locator(f'[data-project="{source.project_id}"]').click()
-            page.locator("#fork-book").click()
-            page.locator("#fork-category").select_option("guided-writing@1")
-            page.locator('#fork-form button[type="submit"]').click()
-            page.locator("#fork-dialog").wait_for(state="hidden")
-            page.locator(f'[data-project="{source.project_id}"]').wait_for()
-            assert page.locator("[data-project]").count() == 2
-
-            # Dependencies are disabled outside-in and enabled inside-out.
             page.locator("#open-library").click()
-            page.locator('[data-library-tab="categories"]').click()
-            page.locator('[data-library-enable="guided-writing@1"]').click()
-            page.get_by_text("Guided writing v1 disabled", exact=False).wait_for()
             page.locator('[data-library-tab="blocks"]').click()
-            page.locator('[data-library-enable="write@2"]').click()
-            page.get_by_text("Writing lines v2 disabled", exact=False).wait_for()
-            page.locator('[data-library-tab="categories"]').click()
-            page.locator('[data-library-enable="guided-writing@1"]').click()
-            page.locator("#library-error").wait_for()
-            assert "Test and activate block write version 2 first" in page.locator("#library-error").inner_text()
-            page.locator('[data-library-tab="blocks"]').click()
-            page.locator('[data-library-enable="write@2"]').click()
-            page.locator('[data-library-tab="categories"]').click()
-            page.locator('[data-library-enable="guided-writing@1"]').click()
-            page.get_by_text("Guided writing v1 tested and activated", exact=False).wait_for()
 
-            # Removal is refused while a category references the version.
-            page.locator('[data-library-tab="blocks"]').click()
-            page.once("dialog", lambda dialog: dialog.accept())
-            page.locator('[data-library-remove="write@2"]').click()
-            page.locator("#library-error").wait_for()
-            assert "category uses this block version" in page.locator("#library-error").inner_text()
+            # Block Lab is the only block-authoring surface. Schema-one rows
+            # and every control capable of cloning/editing them are absent.
+            assert page.locator(".block-lab").count() == 1
+            assert page.locator("#block-lab-generate").count() == 1
+            assert page.locator(".legacy-block-editor").count() == 0
+            assert page.locator("#library-template").count() == 0
+            assert page.locator('[data-library-clone="write@1"]').count() == 0
+            assert page.locator("#main").get_by_text(
+                "Writing lines", exact=True,
+            ).count() == 0
+
+            page.locator('[data-library-tab="categories"]').click()
+
+            # The current Book Format wizard remains, while the schema-one
+            # category row and retired category editor are not rendered.
+            assert page.locator(".format-wizard").count() == 1
+            assert page.locator(".legacy-format-editor").count() == 0
+            assert page.locator(
+                '[data-library-clone="guided-writing@1"]'
+            ).count() == 0
+            assert page.locator("#main").get_by_text(
+                "Guided writing", exact=True,
+            ).count() == 0
         finally:
             browser.close()

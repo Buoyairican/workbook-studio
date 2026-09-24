@@ -13,10 +13,11 @@ The original `legacy-workbook@1` and
 prompts, validation, and layout. The artifact and visual-baseline tests protect
 the current implementation; the existing published PDFs are never rewritten.
 
-## Use Guided Library for constrained no-code formats
+## Use Guided V1 for existing constrained no-code formats
 
-Guided Library is the supported no-code path for versioned icons, blocks, and
-whole-book categories. It is intentionally not a general layout editor.
+Guided V1 is the original no-code path for versioned icons, blocks, and
+whole-book categories. It is intentionally not a general layout editor and is
+kept for existing V1 formats.
 
 - **Icons:** upload a simple static SVG with a `viewBox`, up to 64 KiB, plus
   keywords and license metadata. Scripts, styles, text, external references,
@@ -39,6 +40,39 @@ relevant code, print settings, or font assets change, the version displays
 Clone creates a new version. Disable affects new designs only. Removal is
 dependency-aware. To use a different category for an existing workbook, fork
 it: basic book details are copied, but its plan and content are regenerated.
+
+## Use Block Lab V2 for new block layouts
+
+Block Lab V2 is the preferred UI path for authoring new activity layouts. It
+generates a deterministic, copyable prompt containing both trim geometries, the
+installed icon/picture/font catalog, allowed primitives and tokens, and the complete
+Workbook Block Package contract. The returned JSON is validated without
+executing model-generated code. A package may compose custom and borderless
+layouts and declares one of three slot sizes: one-fifth (3 units), one-third (5
+units), or full-page (15 units).
+
+On import, Studio checks the closed content schema, layout and style tokens,
+asset versions, answer rules, semantic fixtures, and maximum-content browser
+fit on 6x9 and 8.5x11. It saves an immutable version as a **Validated package**.
+The Images library keeps small SVG icons and larger transparent PNG pictures in
+separate subviews. Pictures are strictly decoded, normalized to a transparent
+1024 × 1024 PNG canvas, stored as immutable exact versions, and exposed to
+packages only through the bounded contain-only `picture` primitive. Bulk icon
+import and the read-only built-in Lucide catalog support the same authoring
+flow. See `docs/BLOCK_LAB_V2.md` for day-to-day instructions.
+
+The V2 Book Format Builder composes those packages without changing the V1
+renderer. It supports exact icon and picture selection, validated TTF/OTF fonts, trusted
+dynamic title layouts or an exact one-page PDF per trim, 15-unit page packing,
+flat/easy-to-hard/custom progression, full manual and API generation stages,
+and final PDF preflight. Activation privately proves a representative complete
+book on every selected trim. Existing books keep their exact pinned dependency
+versions even when a version is later hidden from new work.
+
+V2 deliberately does not run raw model-generated Python, JavaScript, HTML,
+CSS, or SVG paths. If a layout needs a primitive outside the published Block
+Package SDK, add and test that primitive once in code; older package contracts
+and formats remain unchanged.
 
 ## Add a visual style
 

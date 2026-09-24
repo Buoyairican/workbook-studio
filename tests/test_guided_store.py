@@ -42,6 +42,30 @@ def test_publish_versions_are_immutable_and_enabled_state_is_separate(tmp_path):
     assert original_file.read_bytes() == original_bytes
 
 
+def test_private_proof_evidence_is_part_of_immutable_definition_bytes(tmp_path):
+    store = GuidedStore(tmp_path / "library")
+    source_proof = {
+        "schema": 1,
+        "kind": "workbook-block-private-proof",
+        "package_fingerprint": "a" * 64,
+        "implementation_sha256": "b" * 64,
+        "report": {"fixture": "maximum", "trims": {"6x9": {}}},
+    }
+    record = store.publish(
+        "block", "feeling-words", "Feeling Words",
+        {"schema_version": 2}, proof=source_proof,
+    )
+    path = store.root / "definitions/block/feeling-words/v00000001.json"
+    original = path.read_bytes()
+
+    assert record["schema"] == 2
+    assert record["proof"] == source_proof
+    source_proof["package_fingerprint"] = "0" * 64
+    assert store.get("block", "feeling-words", 1)["proof"]["package_fingerprint"] == "a" * 64
+    store.set_enabled("block", "feeling-words", 1, False)
+    assert path.read_bytes() == original
+
+
 def test_kind_filter_and_missing_version(tmp_path):
     store = GuidedStore(tmp_path / "library")
     store.publish("icon", "rocket", "Rocket", {"asset": "rocket.svg"})

@@ -250,8 +250,13 @@ class GuidedStore:
             raise _error("library_corrupt", "A definition's activation proof has no version.")
         for key, path in definitions.items():
             data, _ = self._read_json(path)
-            if (set(data) != {"schema", "kind", "id", "version", "label", "spec"}
-                    or type(data["schema"]) is not int or data["schema"] != 1
+            definition_fields = {"schema", "kind", "id", "version", "label", "spec"}
+            schema_one = data.get("schema") == 1 and set(data) == definition_fields
+            schema_two = (data.get("schema") == 2
+                          and set(data) == definition_fields | {"proof"}
+                          and isinstance(data.get("proof"), dict))
+            if (not (schema_one or schema_two)
+                    or type(data["schema"]) is not int
                     or data["kind"] != key[0]
                     or data["id"] != key[1] or type(data["version"]) is not int
                     or data["version"] != key[2] or not isinstance(data["label"], str)
@@ -313,17 +318,45 @@ class GuidedStore:
             definitions, _, states, activations = self._index()
             return self._record((kind, definition_id, version), definitions, states, activations)
 
-    def publish(self, kind: str, definition_id: str, label: str, spec: dict) -> dict:
+    def next_version(self, kind: str, definition_id: str) -> int:
+        """Return the next immutable version, including deleted tombstones."""
+        _identity(kind, definition_id)
+        with self._locked(create=False) as exists:
+            if not exists:
+                return 1
+            definitions, tombstones, _, _ = self._index()
+            versions = [key[2] for key in set(definitions) | set(tombstones)
+                        if key[:2] == (kind, definition_id)]
+            return max(versions, default=0) + 1
+
+    def publish(self, kind: str, definition_id: str, label: str, spec: dict, *,
+                proof: dict | None = None) -> dict:
+        """Publish one immutable version, optionally with immutable proof evidence.
+
+        Enabled state and activation receipts remain separate and mutable.  Proof
+        evidence belongs to the definition bytes because it describes the exact
+        package that was tested before publication.
+        """
         _identity(kind, definition_id)
         if not isinstance(label, str) or not label.strip() or len(label) > 160:
             raise _error("invalid_library_definition", "Give this definition a short label.")
         if not isinstance(spec, dict):
             raise _error("invalid_library_definition", "The definition must be a JSON object.")
+        if proof is not None and not isinstance(proof, dict):
+            raise _error("invalid_library_definition", "The definition proof must be a JSON object.")
         try:
             _check_json_value(spec)
             clean_spec = json.loads(json.dumps(spec, ensure_ascii=False, allow_nan=False))
-            encoded = json.dumps({"schema": 1, "kind": kind, "id": definition_id,
-                                  "version": 1, "label": label.strip(), "spec": clean_spec},
+            clean_proof = None
+            if proof is not None:
+                _check_json_value(proof)
+                clean_proof = json.loads(json.dumps(proof, ensure_ascii=False, allow_nan=False))
+            preview = {"schema": 2 if clean_proof is not None else 1,
+                       "kind": kind, "id": definition_id, "version": 1,
+                       "label": label.strip(), "spec": clean_spec}
+            if clean_proof is not None:
+                preview["proof"] = clean_proof
+            encoded = json.dumps(preview,
                                  ensure_ascii=False, allow_nan=False).encode("utf-8")
             if len(encoded) > MAX_DOCUMENT_BYTES:
                 raise ValueError("definition exceeds the size limit")
@@ -339,8 +372,11 @@ class GuidedStore:
                 raise _error("invalid_library_version", "This definition has too many versions.")
             path = self._definition_path(kind, definition_id, version)
             self._path("definitions", kind, definition_id).mkdir(parents=True, exist_ok=True)
-            value = {"schema": 1, "kind": kind, "id": definition_id,
+            value = {"schema": 2 if clean_proof is not None else 1,
+                     "kind": kind, "id": definition_id,
                      "version": version, "label": label.strip(), "spec": clean_spec}
+            if clean_proof is not None:
+                value["proof"] = clean_proof
             try:
                 atomic_write_json(path, value, replace=False)
             except FileExistsError:

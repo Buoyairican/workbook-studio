@@ -234,13 +234,14 @@ def test_successful_proofs_write_minimal_receipts_for_every_definition_kind(
 
 
 def test_proof_fingerprint_pins_the_proof_harness_and_print_configuration():
-    # Both files affect the proof without being transitively captured by the
-    # compiled block/runtime fingerprint: manager owns the component proof
-    # harness, while config owns trim geometry, margins, and font locations.
-    assert {
-        "workbook_studio/guided_manager.py",
-        "kidsbook/config.py",
-    } <= set(guided_manager_module._PROOF_IMPLEMENTATION_FILES)
+    # Trim geometry and the exact proof method affect fit.  Unrelated manager
+    # edits must not invalidate every immutable package, so the whole manager
+    # module is intentionally not part of the file list.
+    assert "kidsbook/config.py" in guided_manager_module._PROOF_IMPLEMENTATION_FILES
+    assert "workbook_studio/guided_manager.py" not in guided_manager_module._PROOF_IMPLEMENTATION_FILES
+    assert "_proof_block_package" in guided_manager_module.inspect.getsource(
+        guided_manager_module.GuidedManager._proof_block_package,
+    )
 
 
 @pytest.mark.parametrize("receipt_change", ["missing", "implementation"])

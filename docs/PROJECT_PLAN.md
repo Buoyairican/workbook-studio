@@ -177,10 +177,10 @@ Exit gate: routine book production no longer requires development tools.
 Exit gate: a new definition cannot change legacy resolution or output, and a new
 category/style/block is discovered without editing unrelated registries.
 
-### M6 — Guided Library and optional extension editor
+### M6 — Studio Library and safe declarative extension editor
 
-Status: complete for the constrained Guided Library; arbitrary renderer editing
-remains intentionally excluded.
+Status: complete for Guided V1 maintenance and the V2 Block Lab/Book Format
+workflow; arbitrary executable renderer editing remains intentionally excluded.
 
 - [x] List Guided Library icons, blocks, and categories in the UI.
 - [x] Create immutable versions, clone, enable/disable, and perform
@@ -195,10 +195,21 @@ remains intentionally excluded.
 - [x] Persist proof receipts tied to definition, renderer, proof harness, print
   configuration, fonts, and locked dependencies; require retesting when stale.
 - [x] Offer active categories for new books and support safe project forks.
+- [x] Bulk-import filename-driven SVG icons and expose the read-only Lucide
+  inventory to block authors.
+- [x] Generate an offline AI authoring prompt and safely import declarative,
+  borderless-capable V2 blocks in one-fifth, one-third, or full-page sizes.
+- [x] Build immutable V2 Book Formats from exact icon, font, block, and title
+  asset versions with flat, easy-to-hard, or custom progression.
+- [x] Support trusted dynamic title pages or exact one-page PDFs per trim, and
+  validate uploaded static fonts before they enter a format.
+- [x] Run complete private multi-trim book/PDF proof before activation, keep
+  disabled pins resolvable for old books, and reserve deleted version numbers.
 - [ ] Add a user-visible sample preview or draft phase only if later product
   work requires it.
-- [ ] Keep novel mechanics, arbitrary prompts/typography, and custom renderers
-  in reviewed Python extensions.
+- [x] Keep raw Python, JavaScript, HTML, CSS, SVG paths, and genuinely new
+  renderer primitives in reviewed code extensions rather than executing AI
+  output.
 
 Exit gate: common constrained extensions are manageable through the interface,
 their print proof cannot silently go stale, and custom rendering remains
