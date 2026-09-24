@@ -295,6 +295,16 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         service.reload_guided_registry()
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
+    @app.post("/api/library/blocks/starter-pack")
+    async def install_starter_blocks():
+        """Add Studio's ready-made blocks, each after its own print test."""
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        result = await run_in_threadpool(manager.install_starter_blocks)
+        service.reload_guided_registry()
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     @app.post("/api/library/blocks/{definition_id}/{version}/retest")
     async def retest_block_package(definition_id: str, version: int):
         """Re-run the private fit test without changing the saved block version."""

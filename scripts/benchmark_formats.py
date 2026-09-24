@@ -3,7 +3,7 @@
 Every stage of the engine work is checked against the same books.  The
 script goes through the real Studio path in a temporary library:
 
-1. nine general-purpose Block Lab packages are imported and print-proved at
+1. the Studio starter blocks each book uses are imported and print-proved at
    every reader age band;
 2. one Book Format per book is published, which runs the whole-format
    private print test;
@@ -44,186 +44,13 @@ from workbook_studio.format_v2_catalog import BUILTIN_FONT_REF, compile_format_r
 from workbook_studio.format_v2_design import tokens  # noqa: E402
 from workbook_studio.format_v2_runtime import FormatV2Book  # noqa: E402
 from workbook_studio.guided_manager import GuidedManager  # noqa: E402
+from workbook_studio.starter_blocks import starter_blocks  # noqa: E402
 
 TRIMS = ("6x9", "8.5x11")
 SAMPLE_PAGES = (2, 3, 5, 6, 7, 8)       # physical pages drawn on each sheet (1-based)
 
 
-# --- nine general-purpose blocks ------------------------------------------------
-
-def _text(maximum: int, minimum: int = 1) -> dict:
-    return {"type": "string", "minLength": minimum, "maxLength": maximum}
-
-
-def _array(items: dict, minimum: int, maximum: int) -> dict:
-    return {"type": "array", "items": items, "minItems": minimum, "maxItems": maximum}
-
-
-def _package(identifier: str, label: str, size: str, properties: dict, layout: dict,
-             fixtures: dict, *, icon: str, prompt: str, answer: dict | None = None) -> dict:
-    return {
-        "schema_version": 2, "kind": "workbook-block", "id": identifier, "version": 1,
-        "label": label, "order": 10, "size": size, "content_prompt": prompt,
-        "content_schema": {
-            "$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object",
-            "additionalProperties": False, "required": ["instruction", *properties],
-            "properties": {"instruction": _text(60, 3), **properties},
-        },
-        "assets": {"icons": [{"id": icon, "version": 1}], "fonts": []},
-        "shell": {"instruction": "instruction", "icon": icon},
-        "layout": layout,
-        "rules": {"answer": answer or {"type": "open_response", "text": "Answers will vary."},
-                  "assertions": [{"type": "nonblank", "field": "instruction"}]},
-        "fixtures": fixtures,
-    }
-
-
-def _fixtures(minimum: dict, normal: dict, maximum: dict) -> dict:
-    return {"minimum": {"instruction": "Do it.", **minimum},
-            "normal": {"instruction": "Read it, then write your answer.", **normal},
-            "maximum": {"instruction": "Read each one carefully, then write your answer.",
-                        **maximum}}
-
-
-CELL = {"type": "box", "style": {"border": "medium", "radius": "sm"},
-        "children": [{"type": "spacer", "size": "xs"}]}
-
-PACKAGES = [
-    _package(
-        "word-and-line", "Word and Line", "one_fifth",
-        {"prompt": _text(24)},
-        {"type": "row", "style": {"gap": "md", "align": "center"}, "children": [
-            {"type": "text", "source": "prompt",
-             "style": {"font_size": "heading", "font_weight": "bold"}},
-            {"type": "writing_lines", "count": 1, "line_style": "dashed"}]},
-        _fixtures({"prompt": "cat"}, {"prompt": "hat"}, {"prompt": "wheelbarrow and a kite"}),
-        icon="pencil", prompt="One word or short phrase the child copies on the line."),
-    _package(
-        "sound-boxes", "Sound Boxes", "one_third",
-        {"word": _text(12), "sounds": _array(_text(3), 2, 6)},
-        {"type": "stack", "style": {"gap": "md", "align": "center"}, "children": [
-            {"type": "text", "source": "word",
-             "style": {"font_size": "heading", "font_weight": "bold"}},
-            {"type": "repeat", "source": "sounds", "columns": 6,
-             "style": {"gap": "sm"}, "template": CELL},
-            {"type": "writing_lines", "count": 1, "line_style": "solid"}]},
-        _fixtures({"word": "at", "sounds": ["a", "t"]},
-                  {"word": "cat", "sounds": ["c", "a", "t"]},
-                  {"word": "splashes", "sounds": ["s", "p", "l", "a", "sh", "es"]}),
-        icon="bell",
-        prompt="A word and its sounds; the child writes one sound in each box."),
-    _package(
-        "choice-question", "Choice Question", "one_fifth",
-        {"question": _text(70), "choices": _array(_text(18), 2, 4), "answer": {
-            "type": "integer", "minimum": 0, "maximum": 3}},
-        {"type": "stack", "style": {"gap": "sm"}, "children": [
-            {"type": "text", "source": "question"},
-            {"type": "choice_list", "source": "choices", "columns": 4, "marker": "circle"}]},
-        _fixtures({"question": "Pick one.", "choices": ["a", "b"], "answer": 0},
-                  {"question": "Which word rhymes with cat?", "choices": ["hat", "dog", "sun"],
-                   "answer": 0},
-                  {"question": "Which word names a person, place, or thing in this sentence?",
-                   "choices": ["quickly moving", "beautiful", "the playground", "jumped over"],
-                   "answer": 2}),
-        icon="check", prompt="A question with 2 to 4 short choices and the index of the answer.",
-        answer={"type": "indexed_choice", "choices_field": "choices", "index_field": "answer"}),
-    _package(
-        "problem-grid", "Problem Grid", "one_third",
-        {"problems": _array(_text(14), 3, 6)},
-        {"type": "repeat", "source": "problems", "columns": 3, "style": {"gap": "md"},
-         "template": {"type": "row", "style": {"gap": "sm", "align": "center"}, "children": [
-             {"type": "text", "source": "$item", "style": {"font_size": "label"}},
-             {"type": "box", "style": {"border": "thin", "radius": "sm"},
-              "children": [{"type": "spacer", "size": "sm"}]}]}},
-        _fixtures({"problems": ["1 + 1 =", "2 + 1 =", "3 + 1 ="]},
-                  {"problems": ["4 + 5 =", "7 + 2 =", "6 + 6 =", "9 + 3 =", "8 + 5 =",
-                                "2 + 9 ="]},
-                  {"problems": ["3/4 + 5/8 =", "12 x 11 =", "144 / 12 =", "2.5 x 4 =",
-                                "7/8 - 1/4 =", "15% of 80 ="]}),
-        icon="star", prompt="Three to six short problems, each followed by an answer box."),
-    _package(
-        "short-answer", "Short Answer", "one_third",
-        {"question": _text(120)},
-        {"type": "stack", "style": {"gap": "sm"}, "children": [
-            {"type": "text", "source": "question"},
-            {"type": "writing_lines", "count": 3, "line_style": "solid"}]},
-        _fixtures({"question": "Why?"},
-                  {"question": "What did Sam find at the park? Use a full sentence."},
-                  {"question": "Explain why the character changed her mind at the end, "
-                               "and give one clue from the text that shows it."}),
-        icon="pencil", prompt="One open question the child answers in full sentences."),
-    _package(
-        "reading-passage", "Reading Passage", "one_third",
-        {"passage": _text(420)},
-        {"type": "stack", "style": {"gap": "sm"}, "children": [
-            {"type": "text", "source": "passage"}]},
-        _fixtures({"passage": "Sam ran."},
-                  {"passage": "Sam went to the park with his dog, Max. Max ran to the pond "
-                              "and barked at a duck. The duck flew away. Sam laughed and "
-                              "threw a stick for Max to chase instead."},
-                  {"passage": ("The water cycle moves water between the land, the oceans and "
-                               "the sky. Heat from the sun turns water into vapor, which rises "
-                               "and cools into clouds. When the droplets grow heavy they fall "
-                               "as rain or snow, and rivers carry much of that water back to "
-                               "the sea, where the cycle begins again. ") * 1
-                   + "Plants also release water vapor through their leaves."}),
-        icon="book-open", prompt="A short passage at the reader's level, 2 to 5 sentences."),
-    _package(
-        "word-sort", "Word Sort", "one_third",
-        {"words": _text(80), "left": _text(16), "right": _text(16)},
-        {"type": "stack", "style": {"gap": "sm"}, "children": [
-            {"type": "text", "source": "words", "style": {"font_weight": "semibold",
-                                                          "text_align": "center"}},
-            {"type": "grid", "columns": 2, "style": {"gap": "md"}, "children": [
-                {"type": "stack", "style": {"gap": "xs"}, "children": [
-                    {"type": "text", "source": "left", "style": {"font_weight": "bold",
-                                                                 "text_align": "center"}},
-                    {"type": "box", "style": {"border": "dashed", "radius": "md"},
-                     "children": [{"type": "writing_lines", "count": 3,
-                                   "line_style": "dotted"}]}]},
-                {"type": "stack", "style": {"gap": "xs"}, "children": [
-                    {"type": "text", "source": "right", "style": {"font_weight": "bold",
-                                                                  "text_align": "center"}},
-                    {"type": "box", "style": {"border": "dashed", "radius": "md"},
-                     "children": [{"type": "writing_lines", "count": 3,
-                                   "line_style": "dotted"}]}]}]}]},
-        _fixtures({"words": "cat, run", "left": "Nouns", "right": "Verbs"},
-                  {"words": "dog - jump - tree - sing - ball - swim",
-                   "left": "Nouns", "right": "Verbs"},
-                  {"words": "evaporation, chlorophyll, condensation, stamen, "
-                            "precipitation, root",
-                   "left": "Plant biology", "right": "Water cycle"}),
-        icon="leaf", prompt="Six words for the child to sort into two labelled groups."),
-    _package(
-        "match-pairs", "Match Pairs", "one_third",
-        {"terms": _array(_text(18), 3, 5), "meanings": _array(_text(40), 3, 5)},
-        {"type": "grid", "columns": 2, "style": {"gap": "lg"}, "children": [
-            {"type": "choice_list", "source": "terms", "columns": 1, "marker": "number"},
-            {"type": "choice_list", "source": "meanings", "columns": 1, "marker": "letter"}]},
-        _fixtures({"terms": ["a", "b", "c"], "meanings": ["x", "y", "z"]},
-                  {"terms": ["big", "fast", "happy"], "meanings": ["glad", "large", "quick"]},
-                  {"terms": ["photosynthesis", "evaporation", "condensation",
-                             "precipitation", "transpiration"],
-                   "meanings": ["water vapor cools into droplets",
-                                "plants release water through leaves",
-                                "water falls as rain or snow",
-                                "plants make food from sunlight",
-                                "liquid water turns into vapor"]}),
-        icon="sparkles", prompt="Three to five terms and their shuffled meanings to match."),
-    _package(
-        "draw-and-write", "Draw and Write", "full",
-        {"prompt": _text(90)},
-        {"type": "stack", "style": {"gap": "md"}, "children": [
-            {"type": "text", "source": "prompt", "style": {"font_size": "label"}},
-            {"type": "box", "style": {"border": "dashed", "radius": "md"},
-             "children": [{"type": "spacer", "size": "lg"}]},
-            {"type": "writing_lines", "count": 3, "line_style": "solid"}]},
-        _fixtures({"prompt": "Draw it."},
-                  {"prompt": "Draw a cat in a hat. Then write about your picture."},
-                  {"prompt": "Draw the water cycle with arrows, then label each step and "
-                             "write what happens at each one."}),
-        icon="sun", prompt="A drawing prompt followed by a sentence to write."),
-]
+PACKAGES = starter_blocks()
 PACKAGE_UNITS = {"one_fifth": 3, "one_third": 5, "full": 15}
 
 
@@ -246,6 +73,26 @@ def _cycle(values, index):
 
 CVC = ["cat", "hat", "map", "bed", "pen", "pig", "sit", "dog", "sun", "bug", "cup", "jam"]
 SIGHT = ["the", "and", "see", "look", "play", "said", "have", "come"]
+COUNT = ["apple", "star", "fish", "flower", "heart", "bird", "cat", "dog", "sun", "leaf"]
+
+
+def _common(block: str, page: int, slot: int) -> dict | None:
+    """Content for blocks whose sample text does not depend on the subject."""
+    if block == "count-and-write":
+        return {"instruction": "Count. Write how many.", "thing": _cycle(COUNT, page + slot),
+                "count": (page * 3 + slot) % 12 + 3}
+    if block == "number-line-hop":
+        return {"instruction": "Hop on the number line.",
+                "question": f"Start at {page % 8 + 2}. Hop {slot + 3} more. Where do you land?"}
+    if block == "pattern-next":
+        step = slot + 1
+        return {"instruction": "What comes next?",
+                "pattern": ", ".join(str(step * n) for n in range(1, 5)) + ", ___",
+                "answer": str(step * 5)}
+    if block == "compare-numbers":
+        return {"instruction": "Write <, >, or =.",
+                "pairs": [f"{page * 3 + slot} ___ {slot * 7 + 2}", "45 ___ 54", "20 ___ 20"]}
+    return None
 
 
 def _cvc(block: str, page: int, slot: int) -> dict:
@@ -253,35 +100,61 @@ def _cvc(block: str, page: int, slot: int) -> dict:
     if block == "sound-boxes":
         return {"instruction": "Say each sound. Write one in each box.", "word": word,
                 "sounds": list(word)}
-    if block == "word-and-line":
-        return {"instruction": "Read the word. Write it.", "prompt": word}
-    return {"instruction": "Draw and write.",
-            "prompt": f"Draw a {word}. Then write the word {word}."}
+    if block == "missing-letter":
+        return {"instruction": "Write the missing letter.",
+                "word": f"{word[0]}___{word[2]}", "answer": word[1]}
+    if block == "rhyme-match":
+        return {"instruction": "Draw a line to the rhyme.",
+                "left": ["cat", "pig", "sun", "bed"], "right": ["red", "run", "hat", "wig"]}
+    if block == "trace-and-write":
+        return {"instruction": "Trace, then write.", "trace": f"{word} {word}"}
+    return {"instruction": "Draw and write.", "prompt": f"Draw a {word}. Then write the word."}
 
 
-def _sight(block: str, page: int, slot: int) -> dict:
+def _early(block: str, page: int, slot: int) -> dict:
     word = _cycle(SIGHT, page + slot)
     if block == "choice-question":
         others = [item for item in SIGHT if item != word][slot % 3:slot % 3 + 2]
         return {"instruction": "Circle the word.", "question": f"Find: {word}",
                 "choices": [word, *others], "answer": 0}
-    return {"instruction": "Trace, then write.", "prompt": word}
+    if block == "letter-trace":
+        letter = "ABCDEFGHIJKLMNOP"[(page * 5 + slot) % 16]
+        return {"instruction": "Trace the letters.", "trace": f"{letter}{letter.lower()} {letter}{letter.lower()}"}
+    if block == "word-and-line":
+        return {"instruction": "Read the word. Write it.", "prompt": word}
+    if block == "trace-and-write":
+        return {"instruction": "Trace, then write.", "trace": f"{word} {word}"[:9]}
+    if block == "draw-and-write":
+        return {"instruction": "Draw and write.", "prompt": f"Draw something you {word}."}
+    return _common(block, page, slot)
 
 
 def _addition(block: str, page: int, slot: int) -> dict:
     if block == "problem-grid":
         return {"instruction": "Add. Write the sum.", "problems": [
             f"{(page + n) % 9 + 1} + {(slot * 3 + n) % 9 + 1} =" for n in range(6)]}
-    return {"instruction": "Solve the story problem.",
-            "question": f"Mia has {page % 7 + 3} shells. She finds {slot + 4} more. "
-                        "How many shells does she have now?"}
+    if block == "fact-table":
+        return {"instruction": "Fill in the table.", "header": ["+", "1", "2", "3", "4"],
+                "rows": [[str(n), *["" if (n + m) % 2 else str(n + m) for m in range(1, 5)]]
+                         for n in range(1, 4)]}
+    if block == "word-problem":
+        return {"instruction": "Solve the story problem.",
+                "question": f"Mia has {page % 7 + 3} shells. She finds {slot + 4} more. "
+                            "How many shells does she have now?"}
+    return _common(block, page, slot)
 
 
 def _grammar(block: str, page: int, slot: int) -> dict:
     if block == "word-sort":
         return {"instruction": "Sort the words.",
-                "words": "dog - run - tree - sing - ball - jump",
-                "left": "Nouns", "right": "Verbs"}
+                "words": ["dog", "run", "tree", "sing", "ball", "jump"],
+                "groups": ["Nouns", "Verbs"]}
+    if block == "fill-the-blank":
+        return {"instruction": "Use a word from the bank.",
+                "sentence": "The cat ___ on the mat.", "words": ["sat", "sang", "blue"]}
+    if block == "short-answer":
+        return {"instruction": "Write a sentence.",
+                "question": "Write a sentence with one noun and one verb."}
     return {"instruction": "Circle the noun.", "question": "Which word names a thing?",
             "choices": ["kite", "fly", "fast"], "answer": 0}
 
@@ -289,9 +162,17 @@ def _grammar(block: str, page: int, slot: int) -> dict:
 def _reading(block: str, page: int, slot: int) -> dict:
     if block == "reading-passage":
         return {"instruction": "Read the passage.",
-                "passage": "Nora found an old map in her grandfather's attic. It showed a "
-                           "path from the barn to the creek, marked with three small "
-                           "stars. She folded it carefully and ran to find her brother."}
+                "passage": "Nora found an old map in her grandfather's attic. It showed a path "
+                           "from the barn to the creek, marked with three small stars. She "
+                           "folded it carefully and ran to find her brother."}
+    if block == "sequence-events":
+        return {"instruction": "Number the events in order.",
+                "events": ["Nora ran to find her brother.", "Nora found a map in the attic.",
+                           "She folded the map.", "She saw three stars on the map."]}
+    if block == "vocabulary-match":
+        return {"instruction": "Match each word to its meaning.",
+                "terms": ["attic", "creek", "carefully"],
+                "meanings": ["with great care", "a room under the roof", "a small stream"]}
     if block == "choice-question":
         return {"instruction": "Choose the best answer.",
                 "question": "Where did Nora find the map?",
@@ -304,16 +185,33 @@ def _fractions(block: str, page: int, slot: int) -> dict:
     if block == "problem-grid":
         return {"instruction": "Add the fractions.", "problems": [
             f"{n % 3 + 1}/{page % 3 + 4} + 1/{page % 3 + 4} =" for n in range(6)]}
+    if block == "compare-numbers":
+        return {"instruction": "Write <, >, or =.", "pairs": ["3/4 ___ 2/3", "1/2 ___ 2/4",
+                                                              "5/8 ___ 3/4"]}
+    if block == "place-value":
+        return {"instruction": "Split each number.",
+                "numbers": [[str(100 * (page % 9 + 1) + 10 * slot + 7), "", "", ""],
+                            ["508", "", "", ""], ["91", "", "", ""]],
+                "places": ["Number", "Hundreds", "Tens", "Ones"]}
     return {"instruction": "Explain your thinking.",
             "question": "Is 3/4 bigger or smaller than 2/3? Explain how you know."}
 
 
 def _science(block: str, page: int, slot: int) -> dict:
-    if block == "match-pairs":
+    if block == "vocabulary-match":
         return {"instruction": "Match each term to its meaning.",
                 "terms": ["evaporation", "condensation", "precipitation", "runoff"],
                 "meanings": ["water falls as rain or snow", "liquid turns into vapor",
                              "water flows over land", "vapor cools into droplets"]}
+    if block == "true-or-false":
+        return {"instruction": "Write T for true or F for false.",
+                "tf_header": ["Statement", "T or F"],
+                "statements": [["The sun drives the water cycle.", ""],
+                               ["Clouds are made of smoke.", ""],
+                               ["Rain is a kind of precipitation.", ""]]}
+    if block == "compare-organizer":
+        return {"instruction": "Compare the two processes.",
+                "groups": ["Evaporation", "Both", "Condensation"]}
     if block == "draw-and-write":
         return {"instruction": "Draw and label.",
                 "prompt": "Draw the water cycle. Label evaporation, condensation and "
@@ -326,45 +224,52 @@ def _algebra(block: str, page: int, slot: int) -> dict:
     if block == "problem-grid":
         return {"instruction": "Solve for x.", "problems": [
             f"{n + 2}x + {page % 5 + 1} = {3 * (n + 2) + page % 5 + 1}" for n in range(6)]}
-    return {"instruction": "Solve and show your work.",
-            "question": "A ticket costs $4 more than a snack. Two tickets and one snack "
-                        "cost $29. What does one ticket cost?"}
+    if block == "fact-table":
+        return {"instruction": "Complete the input-output table.",
+                "header": ["x", "2x + 3"], "rows": [["1", "5"], ["2", ""], ["5", ""],
+                                                    ["10", ""]]}
+    if block == "word-problem":
+        return {"instruction": "Solve and show your work.",
+                "question": "A ticket costs $4 more than a snack. Two tickets and one snack "
+                            "cost $29. What does one ticket cost?"}
+    return {"instruction": "Explain your steps.",
+            "question": "Explain the steps you use to solve 3x + 7 = 22."}
 
 
 BOOKS = [
     Book("cvc-phonics", "CVC Word Builders", "Ages 4-6", "4-6", "card",
-         (("Short A Words", "sound-boxes"), ("Write Short A", "word-and-line"),
-          ("Short E Words", "sound-boxes"), ("Short I Words", "sound-boxes"),
-          ("Draw and Write", "draw-and-write"), ("Short O and U", "word-and-line")), _cvc),
-    Book("sight-words", "My First Sight Words", "Preschool and kindergarten", "4-6", "outline",
-         (("Find the Word", "choice-question"), ("Write the Word", "word-and-line"),
-          ("Find It Again", "choice-question"), ("Words I Know", "word-and-line"),
-          ("Circle and Say", "choice-question"), ("Word Review", "word-and-line")), _sight),
+         (("Short A Sounds", "sound-boxes"), ("Missing Letters", "missing-letter"),
+          ("Rhyming Words", "rhyme-match"), ("Trace Short Words", "trace-and-write"),
+          ("Short E and I", "sound-boxes"), ("Draw and Write", "draw-and-write")), _cvc),
+    Book("early-skills", "Letters, Words and Numbers", "Preschool and kindergarten", "4-6",
+         "outline",
+         (("Letter Tracing", "letter-trace"), ("Trace Sight Words", "trace-and-write"),
+          ("Count the Pictures", "count-and-write"), ("Write the Word", "word-and-line"),
+          ("Draw a Word", "draw-and-write"), ("Count Again", "count-and-write")), _early),
     Book("addition", "Addition Facts to 20", "Grade 1", "7-9", "card",
-         (("Adding to 10", "problem-grid"), ("Story Problems", "short-answer"),
-          ("Adding to 15", "problem-grid"), ("Adding to 20", "problem-grid"),
-          ("More Story Problems", "short-answer"), ("Fact Review", "problem-grid")), _addition),
+         (("Adding to 10", "problem-grid"), ("Number Line Hops", "number-line-hop"),
+          ("Addition Tables", "fact-table"), ("Story Problems", "word-problem"),
+          ("Bigger or Smaller", "compare-numbers"), ("Fact Review", "problem-grid")), _addition),
     Book("grammar", "Nouns and Verbs", "Grade 2", "7-9", "plain",
          (("Sorting Words", "word-sort"), ("Spot the Noun", "choice-question"),
-          ("People and Things", "word-sort"), ("Action Words", "word-sort"),
-          ("Noun Check", "choice-question"), ("Mixed Review", "word-sort")), _grammar),
+          ("Fill the Blank", "fill-the-blank"), ("Action Words", "word-sort"),
+          ("Write Sentences", "short-answer"), ("Mixed Review", "fill-the-blank")), _grammar),
     Book("reading", "Reading Detectives", "Grade 4", "10-11", "card",
-         (("The Old Map", "reading-passage"), ("Details in the Text", "choice-question"),
-          ("Making Inferences", "short-answer"), ("Story Clues", "reading-passage"),
-          ("Check Your Reading", "choice-question"), ("Think and Explain", "short-answer")),
-         _reading),
-    Book("fractions", "Fraction Practice", "Grade 5", "10-11", "outline",
-         (("Like Denominators", "problem-grid"), ("Explain It", "short-answer"),
-          ("Adding Fractions", "problem-grid"), ("Compare and Explain", "short-answer"),
-          ("Fraction Sums", "problem-grid"), ("Fraction Review", "problem-grid")), _fractions),
+         (("The Old Map", "reading-passage"), ("Story Order", "sequence-events"),
+          ("Word Meanings", "vocabulary-match"), ("Details in the Text", "choice-question"),
+          ("Making Inferences", "short-answer"), ("Story Clues", "reading-passage")), _reading),
+    Book("fractions", "Fractions and Place Value", "Grade 5", "10-11", "outline",
+         (("Like Denominators", "problem-grid"), ("Compare Fractions", "compare-numbers"),
+          ("Place Value", "place-value"), ("Explain It", "short-answer"),
+          ("Fraction Sums", "problem-grid"), ("Place Value Review", "place-value")), _fractions),
     Book("science", "Water Cycle Vocabulary", "Grade 7", "12-14", "card",
-         (("Key Terms", "match-pairs"), ("Explain the Cycle", "short-answer"),
-          ("Terms Review", "match-pairs"), ("Draw the Cycle", "draw-and-write"),
-          ("Match Again", "match-pairs"), ("Final Questions", "short-answer")), _science),
+         (("Key Terms", "vocabulary-match"), ("True or False", "true-or-false"),
+          ("Compare Processes", "compare-organizer"), ("Draw the Cycle", "draw-and-write"),
+          ("Explain the Cycle", "short-answer"), ("Terms Review", "vocabulary-match")), _science),
     Book("algebra", "One-Step to Two-Step Equations", "Grade 8", "12-14", "plain",
-         (("Solve for x", "problem-grid"), ("Word Problems", "short-answer"),
-          ("Two-Step Equations", "problem-grid"), ("More Equations", "problem-grid"),
-          ("Real-World Problems", "short-answer"), ("Equation Review", "problem-grid")),
+         (("Solve for x", "problem-grid"), ("Input and Output", "fact-table"),
+          ("Word Problems", "word-problem"), ("Two-Step Equations", "problem-grid"),
+          ("Explain Your Steps", "short-answer"), ("Equation Review", "problem-grid")),
          _algebra),
 ]
 
@@ -439,7 +344,9 @@ _MEASURE = """() => [...document.querySelectorAll('.fv2-content-page .format-slo
   const box = body.getBoundingClientRect();
   let top = Infinity, bottom = -Infinity, smallest = Infinity;
   const marks = body.querySelectorAll('.wbp-writing-line, .wbp-answer-area, .wbp-answer-cell,'
-    + ' .wbp-picture, .wbp-icon, .wbp-choice-marker');
+    + ' .wbp-picture, .wbp-icon, .wbp-choice-marker, .wbp-letter-box, .wbp-hand-row,'
+    + ' .wbp-count-item, .wbp-count-answer, .wbp-table, .wbp-sort-area, .wbp-match-dot,'
+    + ' .wbp-answer-box, .wbp-draw-box, .wbp-number-line, .wbp-tick, .wbp-blank, .wbp-word-bank');
   for (const node of marks) {
     const r = node.getBoundingClientRect();
     if (r.height > 0) { top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom); }

@@ -401,6 +401,12 @@ def build_block_ai_prompt(
         "inside template, $item or $item.field reads the current item.",
         "- Layout depth is at most 12 and the complete tree at most 200 nodes.",
         "",
+        "STUDIO COMPONENTS (prefer these to building the same thing from boxes)",
+        "Studio draws each component completely and sizes it for the reader's age. Point "
+        "sources at content_schema fields ($item paths work inside repeat).",
+        *(f"- {name}: {help_text}"
+          for name, help_text in sorted(capabilities["components"].items())),
+        "",
         "ALLOWED STYLE TOKENS",
         *style_lines,
         "The font style value, if used, must be one of the selected font IDs. "

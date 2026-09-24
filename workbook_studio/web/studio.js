@@ -735,7 +735,7 @@ function bulkPictureEditor() {
 function blockLabEditor(spec={}) {
   const size = spec.schema_version === 2 ? spec.size : 'one_third';
   const goal = spec.schema_version === 2 ? spec.content_prompt : '';
-  return `<section class="block-lab"><span class="eyebrow">RECOMMENDED</span><h3>Build any printable activity with AI</h3>
+  return `<section class="starter-pack"><span class="eyebrow">READY-MADE</span><h3>Studio starter blocks</h3><p>Add 25 tested activities for grades 1-8: sound boxes, tracing, counting, number lines, tables, word sorts, matching, fill-the-blank, reading, writing, and drawing. Each one runs the same print test at every reader age. Blocks you already have are not changed.</p><div class="button-row"><button class="button" id="block-starter-pack" type="button">Add starter blocks</button></div></section><section class="block-lab"><span class="eyebrow">RECOMMENDED</span><h3>Build any printable activity with AI</h3>
     <p>Describe the block. Studio creates exact instructions containing the page measurements, supported building pieces, fonts, and every available icon and workbook picture. No API is needed.</p>
     <div class="form-grid"><label class="field">Block size<select id="block-lab-size"><option value="one_fifth" ${size === 'one_fifth' ? 'selected' : ''}>Small · 1/5 page</option><option value="one_third" ${size === 'one_third' ? 'selected' : ''}>Medium · 1/3 page</option><option value="full" ${size === 'full' ? 'selected' : ''}>Full page</option></select></label><label class="field">Page sizes<input value="6×9 and 8.5×11 (both required)" disabled><small>Every reusable block is tested on both supported print sizes.</small></label><label class="field field-wide">What should the child do?<textarea id="block-lab-goal" rows="4" placeholder="Example: Show a face and ask the child to choose which feeling it expresses.">${safe(goal)}</textarea></label></div>
     <div class="button-row"><button class="button button-primary" id="block-lab-generate" type="button">Create instructions for ChatGPT</button></div>
@@ -1045,6 +1045,15 @@ function renderLibrary() {
       await loadLibrary(); await loadDefinitions();
     } catch (error) { libraryFailure(error.message); button.disabled = false; }
   }));
+  $('#block-starter-pack')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true; button.textContent = 'Testing starter blocks…'; state.libraryError = '';
+    try {
+      const result = await api('/api/library/blocks/starter-pack', {method:'POST'});
+      state.libraryNotice = result.installed.length ? `Added ${result.installed.length} starter block${result.installed.length === 1 ? '' : 's'}.${result.skipped.length ? ` ${result.skipped.length} already in your library were left unchanged.` : ''}` : 'All starter blocks are already in your library.';
+      await loadLibrary();
+    } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Add starter blocks'; }
+  });
   document.querySelectorAll('[data-block-retest]').forEach((button) => button.addEventListener('click', async () => {
     const item = items.find((entry) => definitionKey(entry) === button.dataset.blockRetest);
     if (!item) return;

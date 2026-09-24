@@ -8,6 +8,7 @@ of definitions still needed by a book or another definition.
 from __future__ import annotations
 
 import json
+import base64
 import hashlib
 import inspect
 import threading
@@ -693,6 +694,15 @@ class GuidedManager:
         trims = ("6x9", "8.5x11")
         measured: dict[str, dict] = {}
         failures: dict[tuple[str, str], str] = {}
+        # Measure with the embedded Studio font a Book Format prints with by
+        # default, never with whatever font the computer happens to have.
+        from kidsbook import config as C
+
+        faces = "".join(
+            f"@font-face{{font-family:ProofFont;font-weight:{weight};"
+            f"src:url(data:font/ttf;base64,{base64.b64encode((C.FONT_DIR / name).read_bytes()).decode('ascii')})"
+            f" format('truetype')}}"
+            for weight, name in ((400, "ComicNeue-Regular.ttf"), (700, "ComicNeue-Bold.ttf")))
         with browser() as page:
             for band in AGE_BANDS:
                 for trim_name in trims:
@@ -701,8 +711,10 @@ class GuidedManager:
                     variables = design_tokens(band, trim_name).css_variables()
                     # The card style has the largest frame, so it is measured.
                     document = f"""<!doctype html><html><head><style>
+                    {faces}
                     * {{ box-sizing:border-box; }} html,body {{ margin:0; padding:0; }}
-                    body {{ font-family:'Comic Neue','Trebuchet MS',Arial,sans-serif; font-size:13pt; }}
+                    body {{ font-family:ProofFont,sans-serif; font-size:13pt;
+                            --fv2-heading-font:ProofFont,sans-serif; }}
                     #proof-slot {{ width:{width}in; height:{height}in; overflow:hidden; }}
                     #proof-slot > .wbp-root {{ width:100%; height:100%; overflow:hidden; }}
                     {definition.css}
@@ -831,6 +843,25 @@ class GuidedManager:
                 "This block package needs a new private print test before it can be used in a new format.",
             )
         return package
+
+    def install_starter_blocks(self) -> dict:
+        """Add every Studio starter block not already in the library.
+
+        Each starter is published through ``publish_block_package``: the same
+        validation and every-age print proof as a pasted Block Lab package.
+        An ID the library already has is left alone, so user versions win.
+        """
+        from .starter_blocks import starter_blocks
+
+        existing = {record["id"] for record in self.store.list("block")}
+        installed, skipped = [], []
+        for package in starter_blocks():
+            if package["id"] in existing:
+                skipped.append(package["id"])
+                continue
+            self.publish_block_package(package)
+            installed.append(package["id"])
+        return {"installed": installed, "skipped": skipped}
 
     def block_age_bands(self, record: dict) -> list[str] | None:
         """Reader age bands a block's current print proof fits, if recorded."""

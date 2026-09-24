@@ -195,10 +195,41 @@ in a book looks consistent. The Book Format chooses the frame: **card** (frame
 with a tinted heading bar), **outline**, or **plain**. Blocks without a shell
 print as before.
 
+## Studio components
+
+Besides boxes, text and lines, a package can use components that Studio draws
+completely and sizes for the reader's age. They are ordinary layout nodes that
+point at content fields, so a model's package still cannot contain code:
+
+- `answer_box`: {type, size, label?}: a framed answer box sm/md/lg high with an optional small literal label such as 'Answer'.
+- `count_group`: {type, icon|source, count_source, answer_box}: count_source is an integer field (maximum 20); prints that many icons, then an answer box if answer_box is true.
+- `draw_box`: {type, label?}: a dashed drawing area that takes the slot's spare height.
+- `handwriting_rows`: {type, count, trace_source?}: 1-6 handwriting rows with a top line, dashed midline and baseline sized for the reader's age; the first row shows the trace_source text in light grey to trace.
+- `letter_boxes`: {type, count} or {type, source}: a centred row of empty letter boxes; count 1-12, or one box per item of an array field.
+- `match_columns`: {type, left, right}: two array fields printed as columns with dots to join with a line; spreads over spare height.
+- `number_line`: {type, start, end, step, labels}: literal whole numbers, at most 21 ticks; labels is all, ends, or none.
+- `picture_card`: {type, picture|source, size, caption_source?}: a framed picture with an optional caption from a string field; size xs-xl.
+- `sentence_frame`: {type, source}: a sentence from a string field; every run of three or more underscores prints as a blank to write in.
+- `sort_columns`: {type, source, lines}: 2-4 labelled columns from an array field of headings, each a framed area that fills spare height; lines 0-8 writing lines inside each column.
+- `table`: {type, header_source, rows_source}: header is an array of 1-6 strings; rows is an array of arrays of strings; an empty string prints as a blank cell to fill in.
+- `word_bank`: {type, source, label?}: a framed bank of words from an array field; label is optional literal text such as 'Word bank'.
+
+Drawing boxes, sort columns and match columns take a slot's spare height; the
+others keep their size. Frames never clip: content that is too tall always
+fails the print test instead of printing cut off.
+
+## Starter blocks
+
+**Studio Library → Blocks → Add starter blocks** adds 25 ready-made
+activities: Word and Line, Sound Boxes, Trace and Write, Letter Trace, Missing Letter, Choice Question, Rhyme Match, Count and Write, Problem Grid, Number Line Hop, Fact Table, Place Value, Word Problem, Compare Numbers, What Comes Next, Word Sort, Fill the Blank, Short Answer, Writing Prompt, Reading Passage, Vocabulary Match, Put It in Order, True or False, Draw and Write, Compare and Contrast. Each one goes through the same validation and
+every-age print test as a pasted package, and an ID you already have is left
+unchanged. Early-literacy starters fit ages 4-6 and up; the others fit ages 7-9
+and up. The Library shows the exact ages each one fits.
+
 ## Benchmark
 
-`python -B scripts/benchmark_formats.py run` builds eight sample books (phonics,
-sight words, addition, grammar, reading, fractions, science, algebra) for all
+`python -B scripts/benchmark_formats.py run` builds eight sample books from the starter blocks (phonics,
+early skills, addition, grammar, reading, fractions, science, algebra) for all
 four reader ages at both page sizes through the real Block Lab and Book Format
 tests, then writes PDFs, page sheets and a report to `output/benchmark/`.
 `check` exits with an error if a book fails to build or print-check, or prints

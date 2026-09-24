@@ -25,6 +25,7 @@ from jsonschema import Draft202012Validator
 
 from kidsbook import config as C
 
+from . import block_components as components
 from .extension_blocks import BlockDefinition
 from .format_v2_design import AGE_BANDS, DEFAULT_AGE_BAND, tokens as design_tokens
 
@@ -68,7 +69,7 @@ _CONTAINER_TYPES = frozenset({"stack", "row", "grid", "box"})
 _LEAF_TYPES = frozenset({
     "text", "icon", "picture", "writing_lines", "choice_list", "divider", "spacer",
 })
-_NODE_TYPES = _CONTAINER_TYPES | _LEAF_TYPES | {"repeat"}
+_NODE_TYPES = _CONTAINER_TYPES | _LEAF_TYPES | {"repeat"} | components.COMPONENT_TYPES
 
 _PACKAGE_FIELDS = {
     "schema_version", "kind", "id", "version", "label", "order", "size",
@@ -416,6 +417,9 @@ def _validate_style(value: Any, path: str, problems: _Problems, fonts: set[str])
 
 def _node_fields(node_type: str) -> tuple[set[str], set[str]]:
     common = {"type", "style"}
+    if node_type in components.COMPONENT_TYPES:
+        fields, required = components.COMPONENT_FIELDS[node_type]
+        return common | fields, {"type"} | required
     if node_type in {"stack", "row", "box"}:
         return common | {"children"}, {"type", "children"}
     if node_type == "grid":
@@ -462,6 +466,12 @@ def _validate_layout(node: Any, path: str, root_schema: dict[str, Any], problems
     allowed, required = _node_fields(node_type)
     _exact_fields(node, allowed, path, problems, required=required)
     _validate_style(node.get("style"), f"{path}.style", problems, fonts)
+
+    if node_type in components.COMPONENT_TYPES:
+        components.validate(node, path, components._Context(
+            lambda source: _resolve_schema(root_schema, source, item_schema),
+            problems.add, icons, pictures))
+        return
 
     if node_type in _CONTAINER_TYPES:
         children = node.get("children")
@@ -856,6 +866,8 @@ _PRINTED_LEAVES = frozenset({"text", "icon", "picture", "choice_list"})
 
 def _prints_content(node: dict[str, Any]) -> bool:
     kind = node["type"]
+    if kind in components.COMPONENT_TYPES:
+        return components.prints_content(node)
     if kind in _PRINTED_LEAVES:
         return True
     if kind in _CONTAINER_TYPES:
@@ -896,6 +908,8 @@ def _fill_classes(layout: dict[str, Any]) -> tuple[dict[int, tuple[str, ...]], b
             # to the row's height so they stay level with the row's text.
             if context != "row":
                 add(node, f"wbp-lines-{node['count']}")
+            return True
+        if kind in components.GROWING:
             return True
         if kind == "repeat":
             if visit(node["template"], "grid", node["columns"]):
@@ -981,6 +995,13 @@ def _render_node(node: dict[str, Any], data: dict[str, Any], icon_renderer: Icon
     if extra_classes and id(node) in extra_classes:
         classes = f"{classes} {' '.join(extra_classes[id(node)])}"
     class_attr = html.escape(classes, quote=True)
+    if kind in components.COMPONENT_TYPES:
+        def text(value: Any) -> str:
+            rendered = _render_value(value)
+            return rendered if dynamic_is_escaped else html.escape(rendered, quote=True)
+
+        return components.render(node, classes, lambda source: _lookup(data, source, item), text,
+                                 icon_renderer, picture_renderer)
     if kind in _CONTAINER_TYPES:
         extra = f' data-columns="{node["columns"]}"' if kind == "grid" else ""
         children = "".join(_render_node(child, data, icon_renderer, picture_renderer, item,
@@ -1114,7 +1135,9 @@ _PACKAGE_CSS = """
 #    squeezed on top of its neighbours.
 #  - Every size token reads a variable set for the format's age band and the
 #    trim (format_v2_design), and a package with a ``shell`` gets a frame and
-#    heading bar drawn by Studio in the format's block style.
+#    heading bar drawn by Studio in the format's block style.  The frame
+#    never clips: content too tall for the slot must stay measurable as
+#    overflow, never be cut off silently in print.
 _PACKAGE_CSS_R2 = (
     # Defaults: band 7-9 on 6x9.  A book or proof overrides them for its band.
     f".fv2-r2 {{ {design_tokens(DEFAULT_AGE_BAND, '6x9').css_variables()} }}\n"
@@ -1147,10 +1170,10 @@ _PACKAGE_CSS_R2 = (
 .fv2-r2 .fv2-shell-icon svg,.fv2-r2 .fv2-shell-icon .wbp-icon-placeholder {
   display:block; width:62%; height:62%; }
 .fv2-style-card .fv2-shell,.fv2-style-outline .fv2-shell { border:1.25pt solid var(--fv2-rule-color,#555);
-  border-radius:8pt; overflow:hidden; }
+  border-radius:8pt; }
 .fv2-style-card .fv2-shell-head,.fv2-style-outline .fv2-shell-head {
   padding:var(--fv2-space-xs) var(--fv2-space-sm); border-bottom:1pt solid var(--fv2-rule-color,#555); }
-.fv2-style-card .fv2-shell-head { background:var(--fv2-accent-soft,#eee); }
+.fv2-style-card .fv2-shell-head { background:var(--fv2-accent-soft,#eee); border-radius:6.75pt 6.75pt 0 0; }
 .fv2-style-card .fv2-shell > .wbp-slot-body,.fv2-style-outline .fv2-shell > .wbp-slot-body {
   padding:var(--fv2-space-sm); }
 .fv2-style-plain .fv2-shell-head { padding-bottom:var(--fv2-space-xs); }
@@ -1321,7 +1344,11 @@ class WorkbookBlockPackage:
             budget=budget,
             semantic_validator=semantic_validator,
             answer=answer,
-            css=package_css(layout_revision),
+            # Component styles are added only for packages that use them, so
+            # revision-1 pages of older packages keep their exact stylesheet.
+            css=package_css(layout_revision) + (
+                f"\n{components.COMPONENT_CSS}"
+                if components.uses_components(package["layout"]) else ""),
             mock_factory=mock,
             configuration_digest=self.fingerprint,
         )
@@ -1396,6 +1423,7 @@ def block_package_capabilities() -> dict[str, Any]:
             "writing_line_gap_pt": 12,
         },
         "shell": {"fields": ["instruction", "icon"], "required": ["instruction"]},
+        "components": dict(components.COMPONENT_HELP),
         "age_bands": {
             band: {trim: design_tokens(band, trim).as_dict() for trim in ("6x9", "8.5x11")}
             for band in AGE_BANDS
