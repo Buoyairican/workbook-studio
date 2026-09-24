@@ -60,7 +60,7 @@ COMPONENT_HELP = {
                         "dashed midline and baseline sized for the reader's age; the first "
                         "row shows the trace_source text in light grey to trace.",
     "count_group": "{type, icon|source, count_source, answer_box}: count_source is an integer "
-                   "field (maximum 20); prints that many icons, then an answer box if "
+                   "field (maximum 20; 10 fits a one-third block); prints that many icons, then an answer box if "
                    "answer_box is true.",
     "table": "{type, header_source, rows_source}: header is an array of 1-6 strings; rows is "
              "an array of arrays of strings; an empty string prints as a blank cell to fill in.",
@@ -360,6 +360,7 @@ COMPONENT_CSS = """
   border-bottom:1.25pt solid currentColor; vertical-align:baseline; margin:0 .2em; }
 .wbp-handwriting-rows { align-self:stretch; display:flex; flex-direction:column;
   gap:calc(var(--fv2-line-min,22pt) * .35); }
+.wbp-row > .wbp-handwriting-rows { flex:1 1 50%; min-width:40%; }
 .wbp-hand-row { position:relative; height:calc(var(--fv2-line-min,22pt) * 1.6); }
 .wbp-hand-row i { position:absolute; left:0; right:0; border-top:1pt solid #555; }
 .wbp-hand-top { top:0; } .wbp-hand-mid { top:50%; border-top-style:dashed !important;
@@ -368,9 +369,9 @@ COMPONENT_CSS = """
   font-size:calc(var(--fv2-line-min,22pt) * 1.45); letter-spacing:.12em; white-space:nowrap; }
 .wbp-count-group { display:flex; align-items:center; justify-content:center; flex-wrap:wrap;
   gap:var(--fv2-space-md,10pt); }
-.wbp-count-items { display:flex; flex-wrap:wrap; justify-content:center; gap:var(--fv2-space-xs,3pt);
-  max-width:calc(var(--fv2-icon-sm,28pt) * 7); }
-.wbp-count-item { display:block; width:var(--fv2-icon-sm,28pt); height:var(--fv2-icon-sm,28pt); }
+.wbp-count-items { display:flex; flex-wrap:wrap; justify-content:center; gap:var(--fv2-space-sm,6pt);
+  max-width:calc(var(--fv2-icon-md,42pt) * 5 + var(--fv2-space-sm,6pt) * 4); }
+.wbp-count-item { display:block; width:var(--fv2-icon-md,42pt); height:var(--fv2-icon-md,42pt); }
 .wbp-count-item svg { width:100%; height:100%; }
 .wbp-count-answer { display:block; width:var(--fv2-cell,28pt); height:var(--fv2-cell,28pt);
   border:1.5pt solid currentColor; border-radius:4pt; }

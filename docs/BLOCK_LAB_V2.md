@@ -89,7 +89,11 @@ permanently reserved and is never reused.
 6. Copy the generated instructions into ChatGPT or another model.
 7. Ask that model to return only the requested JSON object.
 8. Paste the complete answer under **Paste the block package returned by the
-   AI**, then select **Validate, test and save block**.
+   AI**, then select **Test and preview**.
+9. Look at the preview: Studio prints the block at every reader age on both
+   page sizes, marks each one **Prints well** or **Needs work**, and lists the
+   reasons. Select **Approve and save block** to save exactly that package. If
+   it prints well at no age, copy the listed problems back to the AI.
 
 The generated prompt contains the exact 6x9 and 8.5x11 content boxes, margins,
 slot height, font/icon/picture/spacing tokens, supported layout primitives,
@@ -195,6 +199,24 @@ in a book looks consistent. The Book Format chooses the frame: **card** (frame
 with a tinted heading bar), **outline**, or **plain**. Blocks without a shell
 print as before.
 
+## Print-quality checks
+
+Fitting is only the first check. For every reader age and both page sizes,
+Studio prints the block's longest content (maximum fixture) and its typical
+content (normal fixture) and refuses an age when:
+
+- the longest content does not fit the box;
+- typical content leaves the box mostly blank (printed marks must span at
+  least 40% of its height);
+- any text is smaller than the age band's caption size;
+- a picture or icon is squeezed below 70% of its size token;
+- two printed marks overlap (which also catches content out of reading order);
+- the block's letter boxes or answer cells are not all the same size.
+
+A block is saved only if it passes at one age or more, and the Library records
+which ages. The Block Lab proof measures with the embedded Comic Neue font and
+real icon shapes, so it matches the printed book.
+
 ## Studio components
 
 Besides boxes, text and lines, a package can use components that Studio draws
@@ -220,11 +242,12 @@ fails the print test instead of printing cut off.
 
 ## Starter blocks
 
-**Studio Library → Blocks → Add starter blocks** adds 25 ready-made
+**Studio Library → Blocks → Add starter blocks** adds 26 ready-made
 activities: Word and Line, Sound Boxes, Trace and Write, Letter Trace, Missing Letter, Choice Question, Rhyme Match, Count and Write, Problem Grid, Number Line Hop, Fact Table, Place Value, Word Problem, Compare Numbers, What Comes Next, Word Sort, Fill the Blank, Short Answer, Writing Prompt, Reading Passage, Vocabulary Match, Put It in Order, True or False, Draw and Write, Compare and Contrast. Each one goes through the same validation and
 every-age print test as a pasted package, and an ID you already have is left
-unchanged. Early-literacy starters fit ages 4-6 and up; the others fit ages 7-9
-and up. The Library shows the exact ages each one fits.
+unchanged. Early-literacy starters fit ages 4-6 (most also 7-9); Long Reading
+Passage is for ages 10-14; the rest fit ages 7-9 and older. The Library shows
+the exact ages each one fits.
 
 ## Benchmark
 

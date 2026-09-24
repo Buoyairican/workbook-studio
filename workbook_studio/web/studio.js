@@ -740,7 +740,7 @@ function blockLabEditor(spec={}) {
     <div class="form-grid"><label class="field">Block size<select id="block-lab-size"><option value="one_fifth" ${size === 'one_fifth' ? 'selected' : ''}>Small · 1/5 page</option><option value="one_third" ${size === 'one_third' ? 'selected' : ''}>Medium · 1/3 page</option><option value="full" ${size === 'full' ? 'selected' : ''}>Full page</option></select></label><label class="field">Page sizes<input value="6×9 and 8.5×11 (both required)" disabled><small>Every reusable block is tested on both supported print sizes.</small></label><label class="field field-wide">What should the child do?<textarea id="block-lab-goal" rows="4" placeholder="Example: Show a face and ask the child to choose which feeling it expresses.">${safe(goal)}</textarea></label></div>
     <div class="button-row"><button class="button button-primary" id="block-lab-generate" type="button">Create instructions for ChatGPT</button></div>
     <div class="block-lab-output ${state.blockLabPrompt ? '' : 'hidden'}" id="block-lab-prompt-panel"><label class="field field-wide">Copy these instructions to ChatGPT or another model<textarea id="block-lab-prompt" class="code-area" rows="15" readonly>${safe(state.blockLabPrompt)}</textarea></label><button class="button" id="block-lab-copy" type="button">Copy instructions</button></div>
-    <div class="block-lab-import"><h4>Paste the block package returned by the AI</h4><p>Studio checks every field, missing asset, maximum-content fixture, and both physical page sizes before saving it.</p><textarea id="block-lab-package" class="code-area" rows="13" placeholder="Paste the returned JSON package here…">${safe(state.blockLabPackage)}</textarea><div class="button-row"><button class="button button-primary" id="block-lab-import" type="button">Validate, test and save block</button></div></div>
+    <div class="block-lab-import"><h4>Paste the block package returned by the AI</h4><p>Studio checks every field and asset, then prints the block at every reader age on both page sizes: the longest content must fit, and typical content must fill the block without tiny text, squeezed pictures, overlaps, or uneven boxes. You approve the preview before anything is saved.</p><textarea id="block-lab-package" class="code-area" rows="13" placeholder="Paste the returned JSON package here…">${safe(state.blockLabPackage)}</textarea><div class="button-row"><button class="button button-primary" id="block-lab-import" type="button">Test and preview</button></div><div id="block-lab-preview">${blockLabPreviewMarkup()}</div></div>
   </section>`;
 }
 function formatV2Catalog() {
@@ -983,7 +983,12 @@ function renderLibrary() {
   $('#block-lab-generate')?.addEventListener('click', generateBlockLabPrompt);
   $('#block-lab-copy')?.addEventListener('click', copyBlockLabPrompt);
   $('#block-lab-import')?.addEventListener('click', importBlockLabPackage);
-  $('#block-lab-package')?.addEventListener('input', (event) => { state.blockLabPackage = event.target.value; });
+  $('#block-lab-approve')?.addEventListener('click', approveBlockLabPackage);
+  $('#block-lab-package')?.addEventListener('input', (event) => {
+    state.blockLabPackage = event.target.value;
+    // An edited package must be tested again before it can be approved.
+    if (state.blockLabPreview) { state.blockLabPreview = null; $('#block-lab-preview').innerHTML = ''; }
+  });
   bindFormatV2Wizard();
   document.querySelectorAll('[data-library-clone]').forEach((button) => button.addEventListener('click', () => {
     const item = items.find((entry) => definitionKey(entry) === button.dataset.libraryClone);
@@ -1320,23 +1325,56 @@ async function copyBlockLabPrompt() {
   try { await navigator.clipboard.writeText(textarea.value); toast('Block instructions copied.'); }
   catch { textarea.focus(); textarea.select(); toast('Instructions selected. Press Ctrl+C to copy.'); }
 }
+function blockLabPreviewMarkup() {
+  const preview = state.blockLabPreview;
+  if (!preview) return '';
+  const rows = Object.keys(preview.quality).map((band) => {
+    const cells = ['6x9','8.5x11'].map((trim) => {
+      const quality = preview.quality[band][trim];
+      const image = (preview.previews || []).find((item) => item.band === band && item.trim === trim);
+      const failures = quality.failures || [];
+      return `<figure class="block-preview-cell ${failures.length ? 'fails' : 'passes'}">${image ? `<img src="data:image/png;base64,${image.png}" alt="Preview for ages ${safe(band)} on ${safe(trim)}">` : ''}<figcaption><strong>${safe(trim)}</strong> · ${failures.length ? 'Needs work' : 'Prints well'}${quality.fill !== null && quality.fill !== undefined ? ` · ${Math.round(quality.fill * 100)}% filled` : ''}${failures.map((failure) => `<small>${safe(failure)}</small>`).join('')}</figcaption></figure>`;
+    }).join('');
+    return `<div class="block-preview-row"><h5>${safe(FORMAT_AGE_BANDS[band] || band)}</h5><div class="block-preview-cells">${cells}</div></div>`;
+  }).join('');
+  const summary = preview.can_save
+    ? `Prints well for ages ${preview.age_bands.join(', ')}. Look at the pictures, then approve to save this version.`
+    : 'This block does not print well at any reader age yet. Copy the problems below back to the AI and ask for a corrected package.';
+  return `<div class="block-preview"><h4>Preview: ${safe(preview.label)} v${preview.version}</h4><p>${safe(summary)}</p>${rows}<div class="button-row"><button class="button button-primary" id="block-lab-approve" type="button" ${preview.can_save ? '' : 'disabled'}>Approve and save block</button></div></div>`;
+}
 async function importBlockLabPackage() {
   const textarea = $('#block-lab-package');
   const payload = textarea.value.trim();
   if (!payload) { libraryFailure('Paste the complete JSON package returned by the AI.'); return; }
-  state.blockLabPackage = payload;
+  state.blockLabPackage = payload; state.blockLabPreview = null;
   const button = $('#block-lab-import'); button.disabled = true;
-  button.textContent = 'Checking rules and both page sizes…'; state.libraryError = '';
+  button.textContent = 'Printing at every reader age…'; state.libraryError = '';
   try {
-    const record = await api('/api/library/blocks/import-package', {
+    const preview = await api('/api/library/blocks/preview', {
       method:'POST', body:JSON.stringify({package:payload})
     });
-    state.blockLabPackage = ''; state.blockLabPrompt = '';
+    state.blockLabPreview = {...preview, payload};
+    renderLibrary();
+    $('#block-lab-preview')?.scrollIntoView({block:'start'});
+  } catch (error) {
+    libraryFailure(error.message); button.textContent = 'Test and preview'; button.disabled = false;
+  }
+}
+async function approveBlockLabPackage() {
+  const preview = state.blockLabPreview;
+  if (!preview?.can_save) return;
+  const button = $('#block-lab-approve'); button.disabled = true; button.textContent = 'Saving…';
+  state.libraryError = '';
+  try {
+    const record = await api('/api/library/blocks/import-package', {
+      method:'POST', body:JSON.stringify({package:preview.payload, approved_fingerprint:preview.fingerprint})
+    });
+    state.blockLabPackage = ''; state.blockLabPrompt = ''; state.blockLabPreview = null;
     state.libraryDrafts.blocks = null;
-    state.libraryNotice = `${record.label} v${record.version} passed package validation and the private size test. It is saved for the Book Format builder.`;
+    state.libraryNotice = `${record.label} v${record.version} is saved. It prints well for ages ${(record.package?.proof?.age_bands || []).join(', ')} and is ready for the Book Format builder.`;
     await loadLibrary();
   } catch (error) {
-    libraryFailure(error.message); button.textContent = 'Validate, test and save block'; button.disabled = false;
+    libraryFailure(error.message); button.textContent = 'Approve and save block'; button.disabled = false;
   }
 }
 async function importBulkIcons() {

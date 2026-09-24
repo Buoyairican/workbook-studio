@@ -1,6 +1,7 @@
 """Loopback-only browser interface for the local workbook service."""
 from __future__ import annotations
 
+import functools
 import json
 import secrets
 import os
@@ -19,6 +20,16 @@ from starlette.concurrency import run_in_threadpool
 from .models import BookSpec, ProjectSnapshot, StudioError
 from .generation import AnthropicProvider, WindowsCredentialStore, run_generation
 from .service import WorkbookService
+
+
+def _unfenced(payload: str) -> str:
+    """Accept a package pasted with or without one surrounding Markdown fence."""
+    payload = payload.strip()
+    if payload.startswith("```") and payload.endswith("```"):
+        lines = payload.splitlines()
+        if len(lines) >= 3:
+            payload = "\n".join(lines[1:-1]).strip()
+    return payload
 
 
 ASSETS = Path(__file__).resolve().parent / "web"
@@ -284,16 +295,32 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             body = json.loads(await _limited_body(request, 600_000))
         except ValueError:
             raise StudioError("invalid_block_package", "Paste one complete block package.") from None
-        if not isinstance(body, dict) or set(body) != {"package"} or not isinstance(body["package"], str):
+        approved = body.get("approved_fingerprint") if isinstance(body, dict) else None
+        if (not isinstance(body, dict)
+                or set(body) - {"approved_fingerprint"} != {"package"}
+                or not isinstance(body["package"], str)
+                or (approved is not None and not isinstance(approved, str))):
             raise StudioError("invalid_block_package", "Paste one complete block package.")
-        payload = body["package"].strip()
-        if payload.startswith("```") and payload.endswith("```"):
-            lines = payload.splitlines()
-            if len(lines) >= 3:
-                payload = "\n".join(lines[1:-1]).strip()
-        record = await run_in_threadpool(manager.publish_block_package, payload)
+        record = await run_in_threadpool(
+            functools.partial(manager.publish_block_package, _unfenced(body["package"]),
+                              approved_fingerprint=approved))
         service.reload_guided_registry()
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/library/blocks/preview")
+    async def preview_block_package(request: Request):
+        """Print-test a pasted package at every age and return its pictures."""
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        try:
+            body = json.loads(await _limited_body(request, 600_000))
+        except ValueError:
+            raise StudioError("invalid_block_package", "Paste one complete block package.") from None
+        if not isinstance(body, dict) or set(body) != {"package"} or not isinstance(body["package"], str):
+            raise StudioError("invalid_block_package", "Paste one complete block package.")
+        result = await run_in_threadpool(manager.preview_block_package, _unfenced(body["package"]))
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/blocks/starter-pack")
     async def install_starter_blocks():

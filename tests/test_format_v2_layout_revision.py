@@ -318,8 +318,9 @@ def test_block_proof_measures_the_revision_2_box_for_new_formats():
     payload = json.loads(package.canonical_json)
     payload["layout"]["children"][2]["count"] = 12
     taller = validate_block_package(payload, available_icons=set(), available_fonts=set())
-    with pytest.raises(StudioError, match="does not fit the one third block at any reader age"):
+    with pytest.raises(StudioError, match="one third block does not print well at any") as error:
         GuidedManager._proof_block_package(taller)
+    assert error.value.code == "block_package_overflow"
 
 
 # --- real build: preflight at both trims ---------------------------------------------

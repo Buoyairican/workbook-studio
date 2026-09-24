@@ -197,8 +197,9 @@ def test_private_block_proof_catches_real_slot_overflow():
     manifest = simple_package(size="one_fifth")
     manifest["layout"]["children"][1]["count"] = 12
     package = validate_block_package(manifest, available_icons=set(), available_fonts=set())
-    with pytest.raises(StudioError, match="does not fit") as error:
+    with pytest.raises(StudioError, match="does not print well") as error:
         GuidedManager._proof_block_package(package)
     assert error.value.code == "block_package_overflow"
     assert "any reader age" in error.value.message
-    assert any(detail.startswith("Ages 7-9 on 6x9:") for detail in error.value.details)
+    assert any(detail.startswith("Ages 7-9 on 6x9:") and "does not fit" in detail
+               for detail in error.value.details)

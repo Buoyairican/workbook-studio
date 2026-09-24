@@ -74,11 +74,11 @@ STARTER_BLOCKS: list[dict] = [
     # --- early literacy ----------------------------------------------------------
     _package(
         "word-and-line", "Word and Line", "one_fifth", "any word practice",
-        {"prompt": _text(14)},
+        {"prompt": _text(12)},
         {"type": "row", "style": {"gap": "md", "align": "center"}, "children": [
             _say("prompt", font_size="heading", font_weight="bold"),
-            {"type": "writing_lines", "count": 1, "line_style": "dashed"}]},
-        ({"prompt": "cat"}, {"prompt": "hat"}, {"prompt": "kite and a hat"}),
+            {"type": "handwriting_rows", "count": 1}]},
+        ({"prompt": "cat"}, {"prompt": "hat"}, {"prompt": "kite and hat"}),
         icon="pencil", prompt="One word or short phrase the child copies on the line."),
     _package(
         "sound-boxes", "Sound Boxes", "one_third", "phonics",
@@ -104,12 +104,14 @@ STARTER_BLOCKS: list[dict] = [
     _package(
         "missing-letter", "Missing Letter", "one_fifth", "phonics or spelling",
         {"word": _text(10), "answer": _text(3)},
-        {"type": "row", "style": {"gap": "lg", "align": "center", "justify": "center"},
+        {"type": "row", "style": {"gap": "lg", "align": "center"},
          "children": [{"type": "sentence_frame", "source": "word",
-                       "style": {"font_size": "heading", "font_weight": "bold"}}]},
+                       "style": {"font_size": "heading", "font_weight": "bold"}},
+                      {"type": "handwriting_rows", "count": 1}]},
         ({"word": "c___t", "answer": "a"}, {"word": "d___g", "answer": "o"},
          {"word": "str___ng", "answer": "o"}),
-        icon="key", prompt="A word with ___ where one letter is missing, and that letter.",
+        icon="key", prompt="A word with ___ where one letter is missing, and that letter. The "
+        "child fills the gap, then writes the whole word.",
         answer={"type": "field", "field": "answer"}),
     _package(
         "choice-question", "Choice Question", "one_fifth", "any subject",
@@ -135,25 +137,25 @@ STARTER_BLOCKS: list[dict] = [
     _package(
         "count-and-write", "Count and Write", "one_third", "early counting",
         {"thing": {"type": "string", "minLength": 1, "maxLength": 20, "enum": COUNT_ICONS},
-         "count": _integer(1, 20)},
+         "count": _integer(1, 10)},
         {"type": "count_group", "source": "thing", "count_source": "count", "answer_box": True},
-        ({"thing": "apple", "count": 1}, {"thing": "star", "count": 7},
-         {"thing": "fish", "count": 20}),
+        ({"thing": "apple", "count": 1}, {"thing": "star", "count": 9},
+         {"thing": "fish", "count": 10}),
         icon="star", prompt=f"One picture to count ({', '.join(COUNT_ICONS)}) and how many.",
         answer={"type": "field", "field": "count"}),
     # --- math ----------------------------------------------------------------------------
     _package(
         "problem-grid", "Problem Grid", "one_third", "arithmetic",
-        {"problems": _array(_text(14), 3, 6)},
-        {"type": "repeat", "source": "problems", "columns": 3, "style": {"gap": "md"},
+        {"problems": _array(_text(11), 3, 6)},
+        {"type": "repeat", "source": "problems", "columns": 3, "style": {"gap": "lg"},
          "template": {"type": "row", "style": {"gap": "sm", "align": "center"}, "children": [
-             {"type": "text", "source": "$item", "style": {"font_size": "label"}},
+             {"type": "text", "source": "$item", "style": {"font_size": "heading"}},
              {"type": "box", "style": {"border": "thin", "radius": "sm"},
               "children": [{"type": "spacer", "size": "sm"}]}]}},
         ({"problems": ["1 + 1 =", "2 + 1 =", "3 + 1 ="]},
          {"problems": ["4 + 5 =", "7 + 2 =", "6 + 6 =", "9 + 3 =", "8 + 5 =", "2 + 9 ="]},
          {"problems": ["3/4 + 5/8 =", "12 x 11 =", "144 / 12 =", "2.5 x 4 =",
-                       "7/8 - 1/4 =", "15% of 80 ="]}),
+                       "7/8 - 1/4 =", "15% of 8 ="]}),
         icon="star", prompt="Three to six short problems, each followed by an answer box."),
     _package(
         "number-line-hop", "Number Line Hop", "one_third", "addition and subtraction to 20",
@@ -199,24 +201,31 @@ STARTER_BLOCKS: list[dict] = [
                       "$29. What does one ticket cost?"}),
         icon="lightbulb", prompt="A story problem; the child shows work, then writes the answer."),
     _package(
-        "compare-numbers", "Compare Numbers", "one_fifth", "comparing numbers",
-        {"pairs": _array(_text(16), 1, 3)},
-        {"type": "repeat", "source": "pairs", "columns": 3, "style": {"gap": "md"},
+        "compare-numbers", "Compare Numbers", "one_third", "comparing numbers",
+        {"pairs": _array(_text(16), 6, 6)},
+        {"type": "repeat", "source": "pairs", "columns": 2, "style": {"gap": "lg"},
          "template": {"type": "sentence_frame", "source": "$item",
-                      "style": {"font_size": "label", "text_align": "center"}}},
-        ({"pairs": ["3 ___ 5"]}, {"pairs": ["34 ___ 43", "70 ___ 17", "25 ___ 25"]},
-         {"pairs": ["3/4 ___ 2/3", "0.45 ___ 0.405", "-12 ___ -21"]}),
-        icon="check", prompt="One to three number pairs with ___ for <, > or =."),
+                      "style": {"font_size": "heading", "text_align": "center"}}},
+        ({"pairs": ["3 ___ 5", "4 ___ 4", "9 ___ 2", "1 ___ 7", "6 ___ 6", "8 ___ 3"]},
+         {"pairs": ["34 ___ 43", "70 ___ 17", "25 ___ 25", "61 ___ 59", "12 ___ 21",
+                    "88 ___ 80"]},
+         {"pairs": ["3/4 ___ 2/3", "0.45 ___ 0.405", "-12 ___ -21", "7/8 ___ 0.875",
+                    "1,009 ___ 1,090", "-3.5 ___ -3.05"]}),
+        icon="check", prompt="Six number pairs with ___ for <, > or =."),
     _package(
         "pattern-next", "What Comes Next", "one_fifth", "patterns and sequences",
-        {"pattern": _text(60), "answer": _text(20)},
-        {"type": "sentence_frame", "source": "pattern",
-         "style": {"font_size": "label", "text_align": "center"}},
-        ({"pattern": "1, 2, ___", "answer": "3"}, {"pattern": "2, 4, 6, 8, ___",
-                                                  "answer": "10"},
-         {"pattern": "1, 1, 2, 3, 5, 8, 13, 21, ___, ___", "answer": "34, 55"}),
-        icon="repeat", prompt="A number or shape-word pattern ending in ___ and its answer.",
-        answer={"type": "field", "field": "answer"}),
+        {"patterns": _array(_text(40), 2, 2), "answers": _array(_text(12), 2, 2)},
+        {"type": "repeat", "source": "patterns", "columns": 1, "style": {"gap": "md"},
+         "template": {"type": "sentence_frame", "source": "$item",
+                      "style": {"font_size": "label", "text_align": "center"}}},
+        ({"patterns": ["1, 2, ___", "5, 4, ___"], "answers": ["3", "3"]},
+         {"patterns": ["2, 4, 6, 8, ___", "red, blue, red, blue, ___"],
+          "answers": ["10", "red"]},
+         {"patterns": ["1, 1, 2, 3, 5, 8, 13, ___, ___", "100, 81, 64, 49, 36, ___"],
+          "answers": ["21, 34", "25"]}),
+        icon="repeat", prompt="Two number or word patterns, each ending in ___, and their "
+                              "answers.",
+        answer={"type": "join", "field": "answers", "separator": "; "}),
     # --- grammar and writing ---------------------------------------------------------------
     _package(
         "word-sort", "Word Sort", "one_third", "grammar, phonics or science vocabulary",
@@ -231,14 +240,20 @@ STARTER_BLOCKS: list[dict] = [
         icon="leaf", prompt="Words for the child to sort into 2 or 3 labelled groups."),
     _package(
         "fill-the-blank", "Fill the Blank", "one_third", "grammar or vocabulary",
-        {"sentence": _text(50), "words": _array(_text(12), 2, 3)},
+        {"sentences": _array(_text(46), 2, 3), "words": _array(_text(12), 2, 3)},
         _stack({"type": "word_bank", "source": "words"},
-               {"type": "sentence_frame", "source": "sentence"}),
-        ({"sentence": "I ___.", "words": ["run", "sat"]},
-         {"sentence": "The dog ___ over the fence.", "words": ["jumped", "sang", "wrote"]},
-         {"sentence": "After the storm ___, the explorers ___ at dawn.",
+               {"type": "repeat", "source": "sentences", "columns": 1, "style": {"gap": "md"},
+                "template": {"type": "sentence_frame", "source": "$item",
+                             "style": {"font_size": "label"}}}, gap="md"),
+        ({"sentences": ["I ___.", "We ___."], "words": ["run", "sat"]},
+         {"sentences": ["The dog ___ over the fence.", "Birds ___ in the tree."],
+          "words": ["jumped", "sang", "wrote"]},
+         {"sentences": ["After the storm ___, the sun came out.",
+                        "The explorers ___ their trip at dawn.",
+                        "They ___ the broken tent by the river."],
           "words": ["weakened", "resumed", "abandoned"]}),
-        icon="pencil", prompt="A sentence with ___ blanks and a small bank of words to use."),
+        icon="pencil", prompt="Two or three sentences with ___ blanks and a small bank of "
+                              "words to use."),
     _package(
         "short-answer", "Short Answer", "one_third", "any subject",
         {"question": _text(120)},
@@ -261,17 +276,42 @@ STARTER_BLOCKS: list[dict] = [
     # --- reading ------------------------------------------------------------------------------
     _package(
         "reading-passage", "Reading Passage", "one_third", "reading comprehension",
-        {"passage": _text(420)},
-        _stack(_say("passage")),
-        ({"passage": "Sam ran."},
+        {"passage": _text(300, 160)},
+        _stack(_say("passage", font_size="label")),
+        ({"passage": "Sam went to the park. He took his dog, Max. Max saw a duck and ran to "
+                     "the pond. The duck flew up into a tall tree. Sam laughed and called "
+                     "Max to come back home."},
          {"passage": "Sam went to the park with his dog, Max. Max ran to the pond and barked "
-                     "at a duck. The duck flew away. Sam laughed and threw a stick for Max."},
-         {"passage": "The water cycle moves water between the land, the oceans and the sky. "
-                     "Heat from the sun turns water into vapor, which rises and cools into "
-                     "clouds. When the droplets grow heavy they fall as rain or snow, and "
-                     "rivers carry much of that water back to the sea, where the cycle "
-                     "begins again. Plants also release water vapor through their leaves."}),
-        icon="book-open", prompt="A short passage at the reader's level, 2 to 5 sentences."),
+                     "at a duck. The duck flew up into a tall oak tree. Sam laughed and threw "
+                     "a stick for Max instead, and Max carried it all the way home."},
+         {"passage": "The water cycle moves water between land, ocean and sky. Heat from the "
+                     "sun turns water into vapor, which rises and cools into clouds. When the "
+                     "droplets grow heavy they fall as rain or snow, and rivers carry the "
+                     "water back to the sea."}),
+        icon="book-open", prompt="A short passage for young readers, 160 to 300 characters "
+                                 "(3 to 4 sentences)."),
+    _package(
+        "long-reading-passage", "Long Reading Passage", "one_third", "reading comprehension",
+        {"passage": _text(560, 300)},
+        _stack(_say("passage", font_size="label")),
+        ({"passage": "The water cycle moves water between land, ocean and sky. Heat from the "
+                     "sun turns water into vapor, which rises and cools into clouds. When the "
+                     "droplets grow heavy they fall as rain or snow, and rivers carry the "
+                     "water back to the sea. Then the sun warms the sea again, and the "
+                     "whole journey starts over."},
+         {"passage": "The water cycle moves water between land, ocean and sky. Heat from the "
+                     "sun turns water into vapor, which rises and cools into clouds. When the "
+                     "droplets grow heavy they fall as rain or snow, and rivers carry water "
+                     "back to the sea, where the cycle begins again. Plants help too: they "
+                     "pull water from the soil and release it through their leaves."},
+         {"passage": "Nora found an old map folded inside a book in her grandfather's attic. "
+                     "The paper was soft and yellow, and the ink had faded to brown. It showed "
+                     "a path from the red barn to the creek, marked with three small stars "
+                     "and a drawing of a crooked oak. Beside the last star someone had written "
+                     "a single word: 'Wait.' Nora folded the map carefully, tucked it into her "
+                     "pocket, and ran down the stairs to find her brother before supper."}),
+        icon="book-open", prompt="A passage for older readers, 300 to 560 characters "
+                                 "(4 to 6 sentences)."),
     _package(
         "vocabulary-match", "Vocabulary Match", "one_third", "vocabulary in any subject",
         {"terms": _array(_text(14), 3, 4), "meanings": _array(_text(28), 3, 4)},

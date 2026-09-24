@@ -41,6 +41,7 @@ if str(ROOT) not in sys.path:
 from kidsbook.fit import browser  # noqa: E402
 from workbook_studio.definitions import default_registry  # noqa: E402
 from workbook_studio.format_v2_catalog import BUILTIN_FONT_REF, compile_format_record  # noqa: E402
+from workbook_studio.block_quality import MIN_FILL  # noqa: E402
 from workbook_studio.format_v2_design import tokens  # noqa: E402
 from workbook_studio.format_v2_runtime import FormatV2Book  # noqa: E402
 from workbook_studio.guided_manager import GuidedManager  # noqa: E402
@@ -80,18 +81,20 @@ def _common(block: str, page: int, slot: int) -> dict | None:
     """Content for blocks whose sample text does not depend on the subject."""
     if block == "count-and-write":
         return {"instruction": "Count. Write how many.", "thing": _cycle(COUNT, page + slot),
-                "count": (page * 3 + slot) % 12 + 3}
+                "count": (page * 3 + slot) % 8 + 3}
     if block == "number-line-hop":
         return {"instruction": "Hop on the number line.",
                 "question": f"Start at {page % 8 + 2}. Hop {slot + 3} more. Where do you land?"}
     if block == "pattern-next":
         step = slot + 1
         return {"instruction": "What comes next?",
-                "pattern": ", ".join(str(step * n) for n in range(1, 5)) + ", ___",
-                "answer": str(step * 5)}
+                "patterns": [", ".join(str(step * n) for n in range(1, 5)) + ", ___",
+                             "red, blue, red, blue, ___"],
+                "answers": [str(step * 5), "red"]}
     if block == "compare-numbers":
         return {"instruction": "Write <, >, or =.",
-                "pairs": [f"{page * 3 + slot} ___ {slot * 7 + 2}", "45 ___ 54", "20 ___ 20"]}
+                "pairs": [f"{page * 3 + slot} ___ {slot * 7 + 2}", "45 ___ 54", "20 ___ 20",
+                          "61 ___ 16", "9 ___ 19", "33 ___ 30"]}
     return None
 
 
@@ -151,7 +154,8 @@ def _grammar(block: str, page: int, slot: int) -> dict:
                 "groups": ["Nouns", "Verbs"]}
     if block == "fill-the-blank":
         return {"instruction": "Use a word from the bank.",
-                "sentence": "The cat ___ on the mat.", "words": ["sat", "sang", "blue"]}
+                "sentences": ["The cat ___ on the mat.", "The bird ___ a song."],
+                "words": ["sat", "sang", "blue"]}
     if block == "short-answer":
         return {"instruction": "Write a sentence.",
                 "question": "Write a sentence with one noun and one verb."}
@@ -160,11 +164,14 @@ def _grammar(block: str, page: int, slot: int) -> dict:
 
 
 def _reading(block: str, page: int, slot: int) -> dict:
-    if block == "reading-passage":
+    if block == "long-reading-passage":
         return {"instruction": "Read the passage.",
-                "passage": "Nora found an old map in her grandfather's attic. It showed a path "
-                           "from the barn to the creek, marked with three small stars. She "
-                           "folded it carefully and ran to find her brother."}
+                "passage": "Nora found an old map folded inside a book in her grandfather's "
+                           "attic. It showed a path from the red barn to the creek, marked "
+                           "with three small stars and a drawing of a crooked oak. Beside the "
+                           "last star someone had written one word: 'Wait.' Nora folded the "
+                           "map carefully, tucked it into her pocket, and ran down the "
+                           "stairs to find her brother before supper."}
     if block == "sequence-events":
         return {"instruction": "Number the events in order.",
                 "events": ["Nora ran to find her brother.", "Nora found a map in the attic.",
@@ -186,8 +193,9 @@ def _fractions(block: str, page: int, slot: int) -> dict:
         return {"instruction": "Add the fractions.", "problems": [
             f"{n % 3 + 1}/{page % 3 + 4} + 1/{page % 3 + 4} =" for n in range(6)]}
     if block == "compare-numbers":
-        return {"instruction": "Write <, >, or =.", "pairs": ["3/4 ___ 2/3", "1/2 ___ 2/4",
-                                                              "5/8 ___ 3/4"]}
+        return {"instruction": "Write <, >, or =.",
+                "pairs": ["3/4 ___ 2/3", "1/2 ___ 2/4", "5/8 ___ 3/4", "2/5 ___ 1/2",
+                          "7/10 ___ 0.7", "1/3 ___ 0.3"]}
     if block == "place-value":
         return {"instruction": "Split each number.",
                 "numbers": [[str(100 * (page % 9 + 1) + 10 * slot + 7), "", "", ""],
@@ -232,6 +240,11 @@ def _algebra(block: str, page: int, slot: int) -> dict:
         return {"instruction": "Solve and show your work.",
                 "question": "A ticket costs $4 more than a snack. Two tickets and one snack "
                             "cost $29. What does one ticket cost?"}
+    if block == "true-or-false":
+        return {"instruction": "Write T for true or F for false.",
+                "tf_header": ["Statement", "T or F"],
+                "statements": [["x = 5 solves 2x + 3 = 13.", ""], ["3(x + 2) = 3x + 2", ""],
+                               ["If 4x = 20, then x = 5.", ""]]}
     return {"instruction": "Explain your steps.",
             "question": "Explain the steps you use to solve 3x + 7 = 22."}
 
@@ -255,9 +268,10 @@ BOOKS = [
           ("Fill the Blank", "fill-the-blank"), ("Action Words", "word-sort"),
           ("Write Sentences", "short-answer"), ("Mixed Review", "fill-the-blank")), _grammar),
     Book("reading", "Reading Detectives", "Grade 4", "10-11", "card",
-         (("The Old Map", "reading-passage"), ("Story Order", "sequence-events"),
+         (("The Old Map", "long-reading-passage"), ("Story Order", "sequence-events"),
           ("Word Meanings", "vocabulary-match"), ("Details in the Text", "choice-question"),
-          ("Making Inferences", "short-answer"), ("Story Clues", "reading-passage")), _reading),
+          ("Making Inferences", "short-answer"), ("Story Clues", "long-reading-passage")),
+         _reading),
     Book("fractions", "Fractions and Place Value", "Grade 5", "10-11", "outline",
          (("Like Denominators", "problem-grid"), ("Compare Fractions", "compare-numbers"),
           ("Place Value", "place-value"), ("Explain It", "short-answer"),
@@ -267,9 +281,9 @@ BOOKS = [
           ("Compare Processes", "compare-organizer"), ("Draw the Cycle", "draw-and-write"),
           ("Explain the Cycle", "short-answer"), ("Terms Review", "vocabulary-match")), _science),
     Book("algebra", "One-Step to Two-Step Equations", "Grade 8", "12-14", "plain",
-         (("Solve for x", "problem-grid"), ("Input and Output", "fact-table"),
-          ("Word Problems", "word-problem"), ("Two-Step Equations", "problem-grid"),
-          ("Explain Your Steps", "short-answer"), ("Equation Review", "problem-grid")),
+         (("Input and Output", "fact-table"), ("Word Problems", "word-problem"),
+          ("True or False", "true-or-false"), ("More Tables", "fact-table"),
+          ("Explain Your Steps", "short-answer"), ("Equation Stories", "word-problem")),
          _algebra),
 ]
 
@@ -466,6 +480,7 @@ def run(out: Path, selected: list[str] | None = None) -> dict:
                     "slots": len(slots),
                     "blank_median": round(statistics.median(blanks), 3),
                     "blank_worst": round(max(blanks), 3),
+                    "too_empty": sum(blank > 1 - MIN_FILL for blank in blanks),
                     "smallest_text_pt": round(min(slot["smallest_pt"] for slot in slots), 1),
                     "smallest_allowed_pt": caption,
                 })
@@ -479,20 +494,22 @@ def _markdown(report: dict) -> str:
              "Blank = share of a slot's box with no printed content between the first and "
              "last mark (lower is fuller).", "",
              "| Book | Ages | Trim | Pages | Preflight | Blank median | Blank worst | "
-             "Smallest text |", "|---|---|---|---|---|---|---|---|"]
+             f"Slots under {MIN_FILL:.0%} filled | Smallest text |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for key, book in report["books"].items():
         if "error" in book:
-            lines.append(f"| {key} | {book['band']} | both | – | FAILED: {book['error']} | | | |")
+            lines.append(f"| {key} | {book['band']} | both | – | FAILED: {book['error']} | | | | |")
             continue
         for trim, row in book["trims"].items():
             if "error" in row:
                 lines.append(f"| {key} | {book['band']} | {trim} | – | FAILED: {row['error']} "
-                             f"{' '.join(row['details'])} | | | |")
+                             f"{' '.join(row['details'])} | | | | |")
                 continue
             lines.append(
                 f"| {key} | {book['band']} | {trim} | {row['pages']} | "
                 f"{'pass' if row['preflight_ok'] else 'FAIL'} | {row['blank_median']:.0%} | "
-                f"{row['blank_worst']:.0%} | {row['smallest_text_pt']}pt |")
+                f"{row['blank_worst']:.0%} | {row['too_empty']} of {row['slots']} | "
+                f"{row['smallest_text_pt']}pt |")
     lines += ["", "## Reader ages each block fits", ""]
     lines += [f"- {block}: {', '.join(bands)}" for block, bands in report["blocks"].items()]
     return "\n".join(lines) + "\n"

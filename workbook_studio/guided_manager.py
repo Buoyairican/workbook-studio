@@ -659,22 +659,29 @@ class GuidedManager:
         return icons, pictures, fonts
 
     @staticmethod
-    def _proof_block_package(package) -> dict:
-        """Measure the maximum fixture in its exact slot at every age band and trim.
+    def _proof_block_package(package, *, previews: bool = False,
+                             require_fit: bool = True) -> dict:
+        """Print-test a package in its exact slot at every age band and trim.
 
-        A block may be too full for the large type of young readers yet fit
-        older ones.  The report lists every band whose box it fits on both
-        trims; a block that fits none is refused.
+        The longest allowed content (maximum fixture) must fit, and both it and
+        typical content (normal fixture) must pass the print-quality checks in
+        ``block_quality``: not too empty, no text below the band's smallest
+        size, no squeezed pictures, no overlapping marks, even answer boxes.
+        The report lists the bands the block passes on both trims; a block
+        that passes none is refused.  With ``previews`` the report also holds a
+        PNG of typical content for every band and trim, for Block Lab's preview.
         """
+        from kidsbook import config as C
         from kidsbook.fit import browser
 
+        from .block_quality import MEASURE_JS, assess
         from .format_v2_design import AGE_BANDS, DEFAULT_AGE_BAND, tokens as design_tokens
         from .format_v2_layout import CURRENT_LAYOUT_REVISION, block_box_in
 
         # New Book Formats use the current layout revision, so a block is
         # measured in the exact box and with the fill rules it will print with.
         revision = CURRENT_LAYOUT_REVISION
-        # Picture geometry is fixed by trusted CSS; a tiny trusted PNG exercises
+        # Picture geometry is fixed by trusted CSS; a small trusted PNG exercises
         # the same <img>/object-fit path without allowing uploaded bytes or file
         # paths to enter the proof document as markup.
         transparent_png = (
@@ -682,75 +689,91 @@ class GuidedManager:
             'src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'
             'AAAADUlEQVR42mNk+M/wHwAF/gL+3MxZ5wAAAABJRU5ErkJggg==">'
         )
+        icon = (lambda icon_id: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" '
+                'fill="none" stroke="currentColor" stroke-width="2"/></svg>')
         definition = package.to_block_definition(
-            lambda icon_id: f'<span class="wbp-icon-placeholder" data-icon="{icon_id}"></span>',
-            lambda _picture_id: transparent_png,
-            layout_revision=revision,
+            icon, lambda _picture_id: transparent_png, layout_revision=revision,
         )
-        manifest = package.manifest()
-        maximum = manifest["fixtures"]["maximum"]
-        rendered = package.render(maximum, picture_renderer=lambda _picture_id: transparent_png,
-                                  layout_revision=revision)
-        trims = ("6x9", "8.5x11")
-        measured: dict[str, dict] = {}
-        failures: dict[tuple[str, str], str] = {}
+        fixtures = package.manifest()["fixtures"]
+        rendered = {
+            name: package.render(fixtures[name], icon,
+                                 picture_renderer=lambda _picture_id: transparent_png,
+                                 layout_revision=revision)
+            for name in ("maximum", "normal")
+        }
         # Measure with the embedded Studio font a Book Format prints with by
         # default, never with whatever font the computer happens to have.
-        from kidsbook import config as C
-
         faces = "".join(
             f"@font-face{{font-family:ProofFont;font-weight:{weight};"
             f"src:url(data:font/ttf;base64,{base64.b64encode((C.FONT_DIR / name).read_bytes()).decode('ascii')})"
             f" format('truetype')}}"
             for weight, name in ((400, "ComicNeue-Regular.ttf"), (700, "ComicNeue-Bold.ttf")))
+        trims = ("6x9", "8.5x11")
+        measured: dict[str, dict] = {}
+        quality: dict[str, dict] = {}
+        images: list[dict] = []
         with browser() as page:
             for band in AGE_BANDS:
+                quality[band] = {}
                 for trim_name in trims:
                     width, height = block_box_in(trim_name, package.units,
                                                  revision=revision, band=band)
-                    variables = design_tokens(band, trim_name).css_variables()
-                    # The card style has the largest frame, so it is measured.
-                    document = f"""<!doctype html><html><head><style>
-                    {faces}
-                    * {{ box-sizing:border-box; }} html,body {{ margin:0; padding:0; }}
-                    body {{ font-family:ProofFont,sans-serif; font-size:13pt;
-                            --fv2-heading-font:ProofFont,sans-serif; }}
-                    #proof-slot {{ width:{width}in; height:{height}in; overflow:hidden; }}
-                    #proof-slot > .wbp-root {{ width:100%; height:100%; overflow:hidden; }}
-                    {definition.css}
-                    </style></head><body class="fv2-r2 fv2-style-card" style="{variables}">
-                    <div id="proof-slot">{rendered}</div></body></html>"""
-                    page.set_content(document, wait_until="load")
-                    page.evaluate("() => document.fonts.ready")
-                    result = page.evaluate("""() => {
-                      const slot = document.getElementById('proof-slot');
-                      const root = slot.firstElementChild;
-                      return {clientWidth:slot.clientWidth,clientHeight:slot.clientHeight,
-                        scrollWidth:Math.max(slot.scrollWidth,root.scrollWidth),
-                        scrollHeight:Math.max(slot.scrollHeight,root.scrollHeight)};
-                    }""")
-                    if (result["scrollWidth"] > result["clientWidth"] + 2
-                            or result["scrollHeight"] > result["clientHeight"] + 2):
-                        failures[(band, trim_name)] = (
-                            f"Ages {band} on {trim_name}: available {width:.2f} × {height:.3f} "
-                            f"inches; rendered {result['scrollWidth']} × "
-                            f"{result['scrollHeight']} pixels.")
+                    sizes = design_tokens(band, trim_name)
+                    results = {}
+                    for name, markup in rendered.items():
+                        # The card style has the largest frame, so it is measured.
+                        document = f"""<!doctype html><html><head><style>
+                        {faces}
+                        * {{ box-sizing:border-box; }} html,body {{ margin:0; padding:0; background:#fff; }}
+                        body {{ font-family:ProofFont,sans-serif; font-size:13pt; color:#111;
+                                --fv2-heading-font:ProofFont,sans-serif; }}
+                        #proof-slot {{ width:{width}in; height:{height}in; overflow:hidden; }}
+                        #proof-slot > .wbp-root {{ width:100%; height:100%; overflow:hidden; }}
+                        {definition.css}
+                        </style></head><body class="fv2-r2 fv2-style-card" style="{sizes.css_variables()}">
+                        <div id="proof-slot">{markup}</div></body></html>"""
+                        page.set_content(document, wait_until="load")
+                        page.evaluate("() => document.fonts.ready")
+                        result = page.evaluate(MEASURE_JS, "#proof-slot")
+                        root = page.evaluate("""() => { const r = document.querySelector(
+                            '#proof-slot > .wbp-root'); return [r.scrollWidth, r.scrollHeight]; }""")
+                        result["scrollWidth"] = max(result["scrollWidth"], root[0])
+                        result["scrollHeight"] = max(result["scrollHeight"], root[1])
+                        results[name] = result
+                        if previews and name == "normal":
+                            png = page.locator("#proof-slot").screenshot(type="png")
+                            images.append({"band": band, "trim": trim_name,
+                                           "png": base64.b64encode(png).decode("ascii")})
+                    verdict = assess(results["maximum"], results["normal"],
+                                     caption_pt=sizes.fonts["caption"])
+                    quality[band][trim_name] = {"fill": verdict.fill,
+                                                "failures": verdict.failures}
                     if band == DEFAULT_AGE_BAND:
                         measured[trim_name] = {"width_in": round(width, 3),
                                                "height_in": round(height, 3)}
         supported = [band for band in AGE_BANDS
-                     if not any((band, trim_name) in failures for trim_name in trims)]
-        if not supported:
+                     if all(not quality[band][trim]["failures"] for trim in trims)]
+        if not supported and require_fit:
+            details = [f"Ages {band} on {trim}: {'; '.join(quality[band][trim]['failures'])}."
+                       for band in AGE_BANDS for trim in trims if quality[band][trim]["failures"]]
             raise _error(
-                "block_package_overflow",
-                f"The maximum test content does not fit the {package.size.replace('_', ' ')} "
-                "block at any reader age.",
-                *failures.values(),
+                "block_package_overflow" if any(
+                    "does not fit" in failure for band in quality.values()
+                    for trim in band.values() for failure in trim["failures"])
+                else "block_package_quality",
+                f"The {package.size.replace('_', ' ')} block does not print well at any "
+                "reader age. The longest content must fit and typical content must pass "
+                "Studio's print-quality checks.",
+                *details,
             )
-        return {"trims": measured, "fixture": "maximum", "age_bands": supported}
+        report = {"trims": measured, "fixture": "maximum", "age_bands": supported,
+                  "quality": quality}
+        if previews:
+            report["previews"] = images
+        return report
 
-    def publish_block_package(self, payload: str | dict) -> dict:
-        """Validate, measure, and save an immutable V2 package for format use."""
+    def _new_block_package(self, payload: str | dict):
+        """Validate a pasted package and its version before any print test."""
         from .block_packages import BlockPackageValidationError, validate_block_package
 
         icons, pictures, fonts = self._block_package_inventory()
@@ -765,6 +788,42 @@ class GuidedManager:
                 for item in exc.diagnostics
             )
             raise _error("invalid_block_package", "This block package needs correction.", *details) from None
+        expected = self.store.next_version("block", package.id)
+        if package.version != expected:
+            raise _error(
+                "block_package_version",
+                f"This package says version {package.version}, but {package.id} must be version {expected}.",
+                "Generate a fresh prompt so the model receives the correct version.",
+            )
+        return package
+
+    def preview_block_package(self, payload: str | dict) -> dict:
+        """Print-test a pasted package and return pictures of it; nothing is saved.
+
+        Unlike saving, a block that fails every age still returns its preview
+        and the reasons, so the problem can be seen and sent back to the AI.
+        """
+        package = self._new_block_package(payload)
+        proof = self._proof_block_package(package, previews=True, require_fit=False)
+        return {
+            "id": package.id, "version": package.version, "label": package.label,
+            "size": package.size, "units": package.units, "fingerprint": package.fingerprint,
+            "age_bands": proof["age_bands"], "quality": proof["quality"],
+            "previews": proof["previews"], "can_save": bool(proof["age_bands"]),
+        }
+
+    def publish_block_package(self, payload: str | dict, *,
+                              approved_fingerprint: str | None = None) -> dict:
+        """Validate, measure, and save an immutable V2 package for format use.
+
+        ``approved_fingerprint`` is the package the user approved in the
+        preview; a different package is refused rather than saved.
+        """
+        package = self._new_block_package(payload)
+        if approved_fingerprint is not None and approved_fingerprint != package.fingerprint:
+            raise _error("block_package_not_approved",
+                         "This package changed after its preview was approved.",
+                         "Test and preview it again before saving.")
         with self.lifecycle():
             expected = self.store.next_version("block", package.id)
             if package.version != expected:

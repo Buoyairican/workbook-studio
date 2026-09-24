@@ -86,7 +86,7 @@ def test_number_line_and_table_limits_fail_closed():
 
 def test_components_render_escaped_studio_markup():
     package = validated(starter("fill-the-blank"))
-    html = package.render({"instruction": "Fill it.", "sentence": "A <b> ___ and ___.",
+    html = package.render({"instruction": "Fill it.", "sentences": ["A <b> ___ and ___.", "Go."],
                            "words": ["x&y", "cat"]}, layout_revision=2)
     assert "A &lt;b&gt; " in html and html.count('<span class="wbp-blank"></span>') == 2
     assert '<span class="wbp-word">x&amp;y</span>' in html
@@ -151,8 +151,10 @@ def test_real_proof_matches_the_book_font_and_never_hides_overflow():
     payload = copy.deepcopy(starter("letter-trace"))
     payload["content_schema"]["properties"]["trace"]["maxLength"] = 40
     payload["fixtures"]["maximum"]["trace"] = "Mm " * 13
-    with pytest.raises(Exception, match="does not fit"):
+    with pytest.raises(Exception) as error:
         GuidedManager._proof_block_package(validated(payload))
+    assert error.value.code == "block_package_overflow"
+    assert any("does not fit" in detail for detail in error.value.details)
 
 
 def test_library_button_adds_the_starter_pack(tmp_path, monkeypatch):
