@@ -172,6 +172,38 @@ Changing a format creates a new immutable version. Disable hides a version from
 new books. Remove is refused while any book or other stored definition still
 needs the exact version.
 
+## Reader ages and the Studio block frame
+
+A Book Format made with the current design names one reader age band:
+ages 4-6, 7-9 (grades 1-3), 10-11 (grades 4-5), or 12-14 (grades 6-8). The
+band and the page size decide what every size token measures: text by role
+(caption, body, label, heading, the block instruction, the page title),
+writing-line height and spacing, answer-cell and answer-area size, and
+picture, icon and spacing sizes on the larger page. Ages 7-9 on 6x9 keep the
+sizes used before age bands existed.
+
+Block Lab tests a block's maximum content at every age band on both page sizes
+and records the ages it fits ("fits ages 7-9, 10-11, 12-14" in the Library).
+A block that fits no age is refused. A Book Format cannot use a block that was
+tested and found too full for its readers; the message names the block and the
+ages it fits.
+
+A block may give Studio its instruction with a `shell`:
+`{"instruction": "<content field>", "icon": "<icon id>"}`. Studio then draws the
+block's frame and a heading bar with the icon and that sentence, so every block
+in a book looks consistent. The Book Format chooses the frame: **card** (frame
+with a tinted heading bar), **outline**, or **plain**. Blocks without a shell
+print as before.
+
+## Benchmark
+
+`python -B scripts/benchmark_formats.py run` builds eight sample books (phonics,
+sight words, addition, grammar, reading, fractions, science, algebra) for all
+four reader ages at both page sizes through the real Block Lab and Book Format
+tests, then writes PDFs, page sheets and a report to `output/benchmark/`.
+`check` exits with an error if a book fails to build or print-check, or prints
+text smaller than its age band allows.
+
 ## Page design (layout revisions)
 
 Every Book Format pins its page design in `page_model.layout_revision`. The

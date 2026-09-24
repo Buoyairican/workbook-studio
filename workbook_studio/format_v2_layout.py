@@ -23,6 +23,8 @@ from dataclasses import dataclass
 
 from kidsbook import config as C
 
+from .format_v2_design import DEFAULT_AGE_BAND, tokens
+
 
 LEGACY_LAYOUT_REVISION = 1
 CURRENT_LAYOUT_REVISION = 2
@@ -34,9 +36,6 @@ PAGE_INSET_IN = 0.08
 # Studio's default "space between blocks"; Block Lab measures with it.
 DEFAULT_SLOT_PADDING_PT = 6
 
-# Revision-2 header band: title, page number and rule, plus the gap below it.
-HEADER_BAND_IN = {"6x9": 0.42, "8.5x11": 0.5}
-HEADER_TITLE_PT = {"6x9": 14, "8.5x11": 17}
 MAX_PAGE_TITLE_CHARS = 40
 MIN_PAGE_TITLE_CHARS = 3
 
@@ -67,26 +66,28 @@ def _require_revision(revision: int) -> None:
         raise ValueError(f"unsupported layout revision: {revision!r}")
 
 
-def header_band_in(trim: str, revision: int) -> float:
+def header_band_in(trim: str, revision: int, band: str = DEFAULT_AGE_BAND) -> float:
+    """Height of the page-title band (title, page number, rule and gap)."""
     _require_revision(revision)
     C.get_trim(trim)
-    return HEADER_BAND_IN[trim] if revision >= 2 else 0.0
+    return tokens(band, trim).header_in if revision >= 2 else 0.0
 
 
-def slot_grid_in(trim: str, revision: int) -> tuple[float, float]:
+def slot_grid_in(trim: str, revision: int,
+                 band: str = DEFAULT_AGE_BAND) -> tuple[float, float]:
     """Width and height of the fifteen-unit slot grid on one content page."""
     box = C.get_trim(trim)
     width = box.content_w - 2 * PAGE_INSET_IN
-    height = box.content_h - 2 * PAGE_INSET_IN - header_band_in(trim, revision)
+    height = box.content_h - 2 * PAGE_INSET_IN - header_band_in(trim, revision, band)
     return width, height
 
 
-def block_box_in(trim: str, units: int, *, revision: int,
+def block_box_in(trim: str, units: int, *, revision: int, band: str = DEFAULT_AGE_BAND,
                  padding_pt: int = DEFAULT_SLOT_PADDING_PT) -> tuple[float, float]:
     """The box a block's content prints in: one slot minus its padding."""
     if units not in (3, 5, 15):
         raise ValueError(f"unsupported block size: {units!r} units")
-    width, height = slot_grid_in(trim, revision)
+    width, height = slot_grid_in(trim, revision, band)
     padding = padding_pt / 72
     return width - 2 * padding, height * units / PAGE_UNITS - 2 * padding
 

@@ -200,4 +200,5 @@ def test_private_block_proof_catches_real_slot_overflow():
     with pytest.raises(StudioError, match="does not fit") as error:
         GuidedManager._proof_block_package(package)
     assert error.value.code == "block_package_overflow"
-    assert "6x9" in error.value.message
+    assert "any reader age" in error.value.message
+    assert any(detail.startswith("Ages 7-9 on 6x9:") for detail in error.value.details)

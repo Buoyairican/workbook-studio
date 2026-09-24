@@ -33,6 +33,9 @@ from kidsbook.fit import browser
 from .block_packages import WorkbookBlockPackage
 from .build import BuildReadiness, BuildResult
 from . import format_v2_layout as layout
+from .format_v2_design import (
+    DEFAULT_AGE_BAND, DEFAULT_BLOCK_STYLE, HEADER_GAP_IN, tokens as design_tokens,
+)
 from .extension_blocks import BlockRegistry
 from .format_v2_schema import PAGE_UNITS, ValidatedFormatV2
 from .guided_icons import GuidedIconPack
@@ -112,6 +115,8 @@ class FormatV2Runtime(StructuredRuntime):
         self.definition = definition
         self.manifest = definition.manifest()
         self.layout_revision = layout.layout_revision(self.manifest)
+        self.age_band = self.manifest["page_model"].get("age_band", DEFAULT_AGE_BAND)
+        self.block_style = self.manifest["theme"].get("block_style", DEFAULT_BLOCK_STYLE)
         self.icon_pack = icon_pack
         self.icon_versions = dict(icon_versions)
         self.fonts = dict(fonts)
@@ -622,10 +627,11 @@ class FormatV2Runtime(StructuredRuntime):
 
     def _title_width_problem(self, title: str, trim: str) -> str | None:
         """Reject a title before content is written if it cannot print on one line."""
-        title_pt = layout.HEADER_TITLE_PT[trim]
-        grid_width, _ = layout.slot_grid_in(trim, self.layout_revision)
+        sizes = design_tokens(self.age_band, trim)
+        title_pt = sizes.page_title
+        grid_width, _ = layout.slot_grid_in(trim, self.layout_revision, self.age_band)
         # The page-number badge and the gap beside it share the header row.
-        available = grid_width * 72 - title_pt * 1.9 - 8
+        available = grid_width * 72 - sizes.folio - 8
         if self._heading_text_width_pt(title.strip(), title_pt) * 1.05 > available:
             return "has a section title too wide to print on one line; shorten it"
         return None
@@ -792,20 +798,30 @@ class FormatV2Runtime(StructuredRuntime):
         rendered = rendered.replace('<div class="page-inner">',
                                     '<div class="page-inner">' + sprite, 1)
 
-        band = layout.header_band_in(trim_name, self.layout_revision)
-        grid_width, grid_height = layout.slot_grid_in(trim_name, self.layout_revision)
-        title_pt = layout.HEADER_TITLE_PT[trim_name]
+        sizes = design_tokens(self.age_band, trim_name)
+        band = layout.header_band_in(trim_name, self.layout_revision, self.age_band)
+        grid_width, grid_height = layout.slot_grid_in(
+            trim_name, self.layout_revision, self.age_band)
+        title_pt = sizes.page_title
         large = trim_name != "6x9"
         legal_pt = 9.5 if large else 8.5
-        toc_pt = 14 if large else 12
+        toc_pt = min(sizes.fonts["body"], 15)
         toc_row_pt = 25 if large else 24
-        body_pt = 13 if large else 12
-        head_gap = 0.1
+        body_pt = sizes.fonts["body"]
+        head_gap = HEADER_GAP_IN
+        accent = theme["accent_color"]
+        # A solid 18% tint of the accent: printers handle it better than alpha.
+        soft = "#" + "".join(
+            f"{round(255 - (255 - int(accent[index:index + 2], 16)) * 0.18):02x}"
+            for index in (1, 3, 5))
         stylesheet = f"""
         {self._font_css()}
         @page {{size:{trim.trim_w}in {trim.trim_h}in;margin:0}}
         * {{box-sizing:border-box}} html,body {{margin:0;padding:0}}
         body {{font-family:FormatBody,sans-serif;color:#111}}
+        body.fv2-r2 {{{sizes.css_variables()};--fv2-heading-font:FormatHeading,sans-serif;
+                     --fv2-heading-color:{theme['heading_color']};--fv2-rule-color:{theme['rule_color']};
+                     --fv2-accent-soft:{soft}}}
         .page {{width:{trim.trim_w}in;height:{trim.trim_h}in;break-after:page;page-break-after:always;
                 padding-top:{trim.margin_top + layout.PAGE_INSET_IN}in;
                 padding-bottom:{trim.margin_bottom + layout.PAGE_INSET_IN}in}}
@@ -836,7 +852,7 @@ class FormatV2Runtime(StructuredRuntime):
         .fv2-head-title {{flex:1 1 auto;min-width:0;font-family:FormatHeading,sans-serif;font-weight:700;
                           font-size:{title_pt}pt;line-height:1.2;color:{theme['heading_color']};
                           white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-        .fv2-folio {{flex:none;min-width:{title_pt * 1.9:.1f}pt;height:{title_pt * 1.9:.1f}pt;padding:0 4pt;
+        .fv2-folio {{flex:none;min-width:{sizes.folio:g}pt;height:{sizes.folio:g}pt;padding:0 4pt;
                      border:1.5pt solid {theme['accent_color']};border-radius:999pt;display:flex;
                      align-items:center;justify-content:center;font-weight:700;
                      font-size:{title_pt - 2}pt;color:{theme['heading_color']}}}
@@ -852,7 +868,7 @@ class FormatV2Runtime(StructuredRuntime):
         return (
             '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             f"<title>{escape(meta['title'])}</title><style>{stylesheet}</style>"
-            f'</head><body class="fv2-r2">{rendered}</body></html>'
+            f'</head><body class="fv2-r2 fv2-style-{self.block_style}">{rendered}</body></html>'
         )
 
     def _merge_pdf_title(self, generated: Path, target: Path, trim: str) -> None:

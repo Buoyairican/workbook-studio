@@ -26,6 +26,7 @@ from jsonschema import Draft202012Validator
 from kidsbook import config as C
 
 from .extension_blocks import BlockDefinition
+from .format_v2_design import AGE_BANDS, DEFAULT_AGE_BAND, tokens as design_tokens
 
 
 SCHEMA_VERSION = 2
@@ -71,7 +72,7 @@ _NODE_TYPES = _CONTAINER_TYPES | _LEAF_TYPES | {"repeat"}
 
 _PACKAGE_FIELDS = {
     "schema_version", "kind", "id", "version", "label", "order", "size",
-    "content_prompt", "content_schema", "assets", "layout", "rules", "fixtures",
+    "content_prompt", "content_schema", "assets", "layout", "rules", "fixtures", "shell",
 }
 
 
@@ -589,6 +590,32 @@ def _validate_layout(node: Any, path: str, root_schema: dict[str, Any], problems
                          icons, pictures, fonts, counter, depth + 1, child_item)
 
 
+def _validate_shell(data: dict[str, Any], schema: dict[str, Any], icons: set[str],
+                    problems: _Problems) -> None:
+    """``shell`` is optional so packages published before it stay valid.
+
+    With a shell, Studio draws the block's frame and heading bar itself: the
+    named content field is printed as the instruction, beside an optional
+    declared icon, in the Book Format's block style.
+    """
+    if "shell" not in data:
+        return
+    shell = _exact_fields(data["shell"], {"instruction", "icon"}, "$.shell", problems,
+                          required={"instruction"})
+    if shell is None:
+        return
+    path = shell.get("instruction")
+    field = (_resolve_schema(schema, path)
+             if isinstance(path, str) and path and not path.startswith("$item") else None)
+    if _schema_type(field) != "string":
+        problems.add("shell.instruction", "$.shell.instruction",
+                     "shell.instruction must name a string field in content_schema, such as instruction.",
+                     "Studio prints that field as the block's instruction; do not repeat it in the layout.")
+    if "icon" in shell and (not isinstance(shell["icon"], str) or shell["icon"] not in icons):
+        problems.add("shell.icon", "$.shell.icon",
+                     f"Icon '{shell.get('icon')}' is not declared in assets.icons.")
+
+
 def _field_schema(schema: dict[str, Any], field: Any) -> dict[str, Any] | None:
     return _resolve_schema(schema, field) if isinstance(field, str) else None
 
@@ -903,16 +930,27 @@ def _fill_classes(layout: dict[str, Any]) -> tuple[dict[int, tuple[str, ...]], b
 
 def _render_body(layout: dict[str, Any], data: dict[str, Any], icon_renderer: IconRenderer | None,
                  picture_renderer: PictureRenderer | None, *, dynamic_is_escaped: bool,
-                 layout_revision: int) -> str:
+                 layout_revision: int, shell: Mapping[str, Any] | None = None) -> str:
     """Render the layout for one layout revision.
 
     Revision 1 output is frozen: it is exactly the markup published books
     already use.  Revision 2 wraps the layout in a slot body that fills its
-    slot and annotates nodes that may use spare height.
+    slot and annotates nodes that may use spare height; a package shell adds
+    Studio's frame and heading bar around it.
     """
+    instruction = ""
+    if shell:
+        instruction = _render_value(_lookup(data, shell["instruction"]))
+        if not dynamic_is_escaped:
+            instruction = html.escape(instruction, quote=True)
     if layout_revision == 1:
-        return _render_node(layout, data, icon_renderer, picture_renderer,
+        body = _render_node(layout, data, icon_renderer, picture_renderer,
                             dynamic_is_escaped=dynamic_is_escaped)
+        if shell:
+            # Revision 1 has no frames; the instruction is still printed.
+            body = (f'<p class="wbp-text wbp-font-size-label wbp-font-weight-bold">'
+                    f"{instruction}</p>{body}")
+        return body
     if layout_revision not in LAYOUT_REVISIONS:
         raise ValueError(f"unsupported layout revision: {layout_revision!r}")
     extra, grows = _fill_classes(layout)
@@ -921,7 +959,17 @@ def _render_body(layout: dict[str, Any], data: dict[str, Any], icon_renderer: Ic
     body = _render_node(layout, data, icon_renderer, picture_renderer,
                         dynamic_is_escaped=dynamic_is_escaped, extra_classes=extra)
     placement = "wbp-slot-fill" if grows else "wbp-slot-center"
-    return f'<div class="wbp-slot-body {placement}">{body}</div>'
+    body = f'<div class="wbp-slot-body {placement}">{body}</div>'
+    if not shell:
+        return body
+    icon = ""
+    if shell.get("icon"):
+        icon_id = str(shell["icon"])
+        mark = (icon_renderer(icon_id) if icon_renderer else
+                f'<span class="wbp-icon-placeholder" data-icon="{html.escape(icon_id, quote=True)}"></span>')
+        icon = f'<div class="fv2-shell-icon" aria-hidden="true">{mark}</div>'
+    return (f'<div class="fv2-shell"><div class="fv2-shell-head">{icon}'
+            f'<p class="fv2-shell-instruction">{instruction}</p></div>{body}</div>')
 
 
 def _render_node(node: dict[str, Any], data: dict[str, Any], icon_renderer: IconRenderer | None,
@@ -1053,7 +1101,7 @@ _PACKAGE_CSS = """
 #  - The slot body fills the slot.  Content that has somewhere to write or draw
 #    takes the spare height; other content is centred instead of leaving an
 #    empty strip at the bottom of the slot.  Writing lines spread out to at
-#    most a 40pt handwriting pitch; answer areas take the rest.
+#    most the age band's handwriting pitch; answer areas take the rest.
 #  - Writing lines, dividers, grids and choice lists span the width available
 #    even inside a centre-aligned stack, where they previously collapsed to
 #    zero width.
@@ -1064,9 +1112,15 @@ _PACKAGE_CSS = """
 #  - Growing items keep their automatic minimum size, so content that is too
 #    tall still overflows the slot (and fails the proof) instead of being
 #    squeezed on top of its neighbours.
-_PACKAGE_CSS_R2 = """
+#  - Every size token reads a variable set for the format's age band and the
+#    trim (format_v2_design), and a package with a ``shell`` gets a frame and
+#    heading bar drawn by Studio in the format's block style.
+_PACKAGE_CSS_R2 = (
+    # Defaults: band 7-9 on 6x9.  A book or proof overrides them for its band.
+    f".fv2-r2 {{ {design_tokens(DEFAULT_AGE_BAND, '6x9').css_variables()} }}\n"
+) + """
 .fv2-r2 .wbp-slot-body { display:flex; flex-direction:column; height:100%; min-height:0;
-  font-size:13pt; line-height:1.25; }
+  font-size:var(--fv2-font-body); line-height:var(--fv2-line-height); }
 .fv2-r2 :where(.wbp-text) { margin:0; }
 .fv2-r2 .wbp-slot-center { justify-content:center; }
 .fv2-r2 .wbp-slot-body > .wbp-grow { flex:1 1 auto; }
@@ -1075,28 +1129,54 @@ _PACKAGE_CSS_R2 = """
 .fv2-r2 .wbp-grid.wbp-grow,.fv2-r2 .wbp-repeat.wbp-grow { grid-auto-rows:minmax(min-content,1fr); }
 .fv2-r2 .wbp-writing-lines,.fv2-r2 .wbp-divider,.fv2-r2 .wbp-grid,.fv2-r2 .wbp-repeat,
 .fv2-r2 .wbp-choice-list { align-self:stretch; justify-self:stretch; min-width:0; }
+.fv2-r2 :where(.wbp-writing-lines) { gap:var(--fv2-writing-gap); }
+.fv2-r2 .wbp-writing-line { min-height:var(--fv2-line-min); }
 .fv2-r2 .wbp-row > .wbp-writing-lines { flex:1 1 40%; min-width:35%; }
 .fv2-r2 .wbp-writing-lines.wbp-grow { display:flex; flex-direction:column; justify-content:space-evenly; }
 .fv2-r2 .wbp-fill-center { justify-content:center; }
-.fv2-r2 .wbp-lines-1.wbp-grow { max-height:40pt; }
-.fv2-r2 .wbp-lines-2.wbp-grow { max-height:92pt; }
-.fv2-r2 .wbp-lines-3.wbp-grow { max-height:144pt; }
-.fv2-r2 .wbp-lines-4.wbp-grow { max-height:196pt; }
-.fv2-r2 .wbp-lines-5.wbp-grow { max-height:248pt; }
-.fv2-r2 .wbp-lines-6.wbp-grow { max-height:300pt; }
-.fv2-r2 .wbp-lines-7.wbp-grow { max-height:352pt; }
-.fv2-r2 .wbp-lines-8.wbp-grow { max-height:404pt; }
-.fv2-r2 .wbp-lines-9.wbp-grow { max-height:456pt; }
-.fv2-r2 .wbp-lines-10.wbp-grow { max-height:508pt; }
-.fv2-r2 .wbp-lines-11.wbp-grow { max-height:560pt; }
-.fv2-r2 .wbp-lines-12.wbp-grow { max-height:612pt; }
-.fv2-r2 .wbp-answer-area { align-self:stretch; min-height:36pt; }
-.fv2-r2 .wbp-answer-cell { min-width:28pt; min-height:28pt; }
-""".strip()
+.fv2-r2 .wbp-answer-area { align-self:stretch; min-height:var(--fv2-area); }
+.fv2-r2 .wbp-answer-cell { min-width:var(--fv2-cell); min-height:var(--fv2-cell); }
+.fv2-r2 .fv2-shell { display:flex; flex-direction:column; height:100%; min-height:0; }
+.fv2-r2 .fv2-shell > .wbp-slot-body { flex:1 1 auto; height:auto; }
+.fv2-r2 .fv2-shell-head { flex:none; display:flex; align-items:center; gap:var(--fv2-space-sm); }
+.fv2-r2 .fv2-shell-instruction { margin:0; font-family:var(--fv2-heading-font,inherit); font-weight:700;
+  font-size:var(--fv2-instruction); line-height:1.2; color:var(--fv2-heading-color,#111); }
+.fv2-r2 .fv2-shell-icon { flex:none; display:flex; align-items:center; justify-content:center;
+  width:calc(var(--fv2-instruction) * 1.8); height:calc(var(--fv2-instruction) * 1.8);
+  border-radius:999pt; background:var(--fv2-accent-soft,#eee); color:var(--fv2-heading-color,#111); }
+.fv2-r2 .fv2-shell-icon svg,.fv2-r2 .fv2-shell-icon .wbp-icon-placeholder {
+  display:block; width:62%; height:62%; }
+.fv2-style-card .fv2-shell,.fv2-style-outline .fv2-shell { border:1.25pt solid var(--fv2-rule-color,#555);
+  border-radius:8pt; overflow:hidden; }
+.fv2-style-card .fv2-shell-head,.fv2-style-outline .fv2-shell-head {
+  padding:var(--fv2-space-xs) var(--fv2-space-sm); border-bottom:1pt solid var(--fv2-rule-color,#555); }
+.fv2-style-card .fv2-shell-head { background:var(--fv2-accent-soft,#eee); }
+.fv2-style-card .fv2-shell > .wbp-slot-body,.fv2-style-outline .fv2-shell > .wbp-slot-body {
+  padding:var(--fv2-space-sm); }
+.fv2-style-plain .fv2-shell-head { padding-bottom:var(--fv2-space-xs); }
+""".strip() + "\n" + "\n".join(
+    # Every size token measures what the format's age band and the trim say.
+    [f".fv2-r2 .wbp-font-size-{role} {{ font-size:var(--fv2-font-{role}); }}"
+     for role in FONT_SIZE_POINTS]
+    + [f".fv2-r2 .wbp-icon-size-{step} {{ width:var(--fv2-icon-{step}); height:var(--fv2-icon-{step}); }}"
+       for step in ICON_SIZE_POINTS]
+    + [f".fv2-r2 .wbp-picture-size-{step} {{ width:var(--fv2-picture-{step}); "
+       f"height:var(--fv2-picture-{step}); }}" for step in PICTURE_SIZE_POINTS]
+    + [f".fv2-r2 .wbp-{kind}-{step} {{ {rule}:var(--fv2-space-{step}); }}"
+       for kind, rule in (("padding", "padding"), ("gap", "gap"), ("spacer", "height"))
+       for step in ("xs", "sm", "md", "lg")]
+    + [f".fv2-r2 .wbp-lines-{count}.wbp-grow {{ max-height:calc({count} * var(--fv2-line-pitch)"
+       f" + {count - 1} * var(--fv2-writing-gap)); }}" for count in range(1, 13)]
+)
 
 
 def package_css(layout_revision: int = 1) -> str:
-    """Trusted stylesheet for packages rendered with one layout revision."""
+    """Trusted stylesheet for packages rendered with one layout revision.
+
+    Revision-2 sizes are CSS variables.  The page (or proof) that renders
+    the packages sets them from ``format_v2_design.tokens`` for its age band
+    and trim, so this stylesheet is the same for every book.
+    """
     if layout_revision == 1:
         return _PACKAGE_CSS
     if layout_revision not in LAYOUT_REVISIONS:
@@ -1149,7 +1229,8 @@ class WorkbookBlockPackage:
         content = self.validate_content(payload)
         package = self.manifest()
         body = _render_body(package["layout"], content, icon_renderer, picture_renderer,
-                            dynamic_is_escaped=False, layout_revision=layout_revision)
+                            dynamic_is_escaped=False, layout_revision=layout_revision,
+                            shell=package.get("shell"))
         return (f'<section class="wbp-root wbp-size-{self.size}" '
                 f'data-workbook-block="{self.id}" data-block-version="{self.version}">{body}</section>')
 
@@ -1198,7 +1279,8 @@ class WorkbookBlockPackage:
 
         def renderer(escaped_data: dict[str, Any]) -> str:
             return _render_body(package["layout"], escaped_data, icon_renderer, picture_renderer,
-                                dynamic_is_escaped=True, layout_revision=layout_revision)
+                                dynamic_is_escaped=True, layout_revision=layout_revision,
+                                shell=package.get("shell"))
 
         def budget(data: dict[str, Any], trim: str) -> float:
             return self.slot_height_inches(trim)
@@ -1225,6 +1307,11 @@ class WorkbookBlockPackage:
             f"{package['content_prompt']}\n"
             f"Return content matching this JSON Schema: {_canonical(package['content_schema'])}"
         )
+        if package.get("shell"):
+            prompt_contract += (
+                f"\nThe '{package['shell']['instruction']}' field is printed as this block's "
+                "heading: one short sentence telling the child what to do."
+            )
         return BlockDefinition(
             id=self.id,
             order=self.order,
@@ -1254,7 +1341,8 @@ def validate_block_package(
     """
     data = _plain_json(payload)
     problems = _Problems()
-    _exact_fields(data, _PACKAGE_FIELDS, "$", problems)
+    # ``shell`` is optional: packages published before it remain valid.
+    _exact_fields(data, _PACKAGE_FIELDS, "$", problems, required=_PACKAGE_FIELDS - {"shell"})
     _validate_identity(data, problems)
 
     schema = data.get("content_schema")
@@ -1275,6 +1363,7 @@ def validate_block_package(
     )
     _validate_layout(data.get("layout"), "$.layout", schema, problems,
                      icons, pictures, fonts, [0])
+    _validate_shell(data, schema, icons, problems)
     _validate_rules(data.get("rules"), schema, problems)
     _validate_fixtures(data.get("fixtures"), schema, data.get("rules"), problems)
     problems.raise_if_any()
@@ -1305,6 +1394,11 @@ def block_package_capabilities() -> dict[str, Any]:
             "padding_and_gap_pt": dict(SPACE_POINTS),
             "writing_line_min_height_pt": 22,
             "writing_line_gap_pt": 12,
+        },
+        "shell": {"fields": ["instruction", "icon"], "required": ["instruction"]},
+        "age_bands": {
+            band: {trim: design_tokens(band, trim).as_dict() for trim in ("6x9", "8.5x11")}
+            for band in AGE_BANDS
         },
         "rules": {
             "answers": ["open_response", "field", "join", "indexed_choice"],

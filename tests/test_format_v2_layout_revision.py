@@ -192,7 +192,7 @@ def test_revision_2_document_prints_titles_page_numbers_and_front_matter():
     document = book._html(meta, plan, INTRO, content["pages"])
     front = book.front_matter(meta, plan)
 
-    assert '<body class="fv2-r2">' in document
+    assert '<body class="fv2-r2 fv2-style-card">' in document
     assert document.count('<div class="page ') == front.physical_pages == 24
     assert document.count('class="fv2-head"') == 18
     first = front.physical_page(1)
@@ -312,12 +312,13 @@ def test_block_proof_measures_the_revision_2_box_for_new_formats():
         assert report["trims"][trim] == {"width_in": round(width, 3),
                                          "height_in": round(height, 3)}
 
-    # The same block with two lines of instruction no longer fits a one-third
-    # slot below the page title band, and the proof says so before any book.
+    assert report["age_bands"] == ["7-9", "10-11", "12-14"]   # too full for 4-6 type
+
+    # Content too tall for every reader age is refused before any book.
     payload = json.loads(package.canonical_json)
-    payload["fixtures"]["maximum"] = {"instruction": "Write the word " * 4 + "again."}
+    payload["layout"]["children"][2]["count"] = 12
     taller = validate_block_package(payload, available_icons=set(), available_fonts=set())
-    with pytest.raises(StudioError, match="does not fit the one third block on 6x9"):
+    with pytest.raises(StudioError, match="does not fit the one third block at any reader age"):
         GuidedManager._proof_block_package(taller)
 
 

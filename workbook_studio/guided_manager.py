@@ -271,6 +271,7 @@ class GuidedManager:
                     item["available_for_formats"] = (
                         item["id"], item["version"]
                     ) in available_block_refs
+                    item["age_bands"] = self.block_age_bands(item)
             formats = [self._with_format_activity(record)
                        for record in self.format_store.list("format")]
             result["format_v2"] = {
@@ -316,6 +317,8 @@ class GuidedManager:
                         "label": package.label, "size": package.size,
                         "units": package.units,
                         "assets": package.manifest()["assets"],
+                        "age_bands": self.block_age_bands(
+                            inventory["available_blocks"][key]["record"]),
                     }
                     for key, package in sorted(inventory["block_packages"].items())
                 ],
@@ -350,6 +353,7 @@ class GuidedManager:
                 raise _error("library_name_reserved",
                              "Choose another Book Format ID; its print style name is reserved.")
             inventory = format_v2_inventories(self, self.format_store)
+            self._check_format_age_band(spec, inventory)
             record = self.format_store.publish_format(
                 definition_id, label, spec,
                 available_icons=inventory["available_icons"],
@@ -655,9 +659,15 @@ class GuidedManager:
 
     @staticmethod
     def _proof_block_package(package) -> dict:
-        """Measure the maximum fixture in its exact slot on every print trim."""
+        """Measure the maximum fixture in its exact slot at every age band and trim.
+
+        A block may be too full for the large type of young readers yet fit
+        older ones.  The report lists every band whose box it fits on both
+        trims; a block that fits none is refused.
+        """
         from kidsbook.fit import browser
 
+        from .format_v2_design import AGE_BANDS, DEFAULT_AGE_BAND, tokens as design_tokens
         from .format_v2_layout import CURRENT_LAYOUT_REVISION, block_box_in
 
         # New Book Formats use the current layout revision, so a block is
@@ -680,36 +690,52 @@ class GuidedManager:
         maximum = manifest["fixtures"]["maximum"]
         rendered = package.render(maximum, picture_renderer=lambda _picture_id: transparent_png,
                                   layout_revision=revision)
+        trims = ("6x9", "8.5x11")
         measured: dict[str, dict] = {}
+        failures: dict[tuple[str, str], str] = {}
         with browser() as page:
-            for trim_name in ("6x9", "8.5x11"):
-                width, height = block_box_in(trim_name, package.units, revision=revision)
-                document = f"""<!doctype html><html><head><style>
-                * {{ box-sizing:border-box; }} html,body {{ margin:0; padding:0; }}
-                body {{ font-family:'Comic Neue','Trebuchet MS',Arial,sans-serif; font-size:13pt; }}
-                #proof-slot {{ width:{width}in; height:{height}in; overflow:hidden; }}
-                #proof-slot > .wbp-root {{ width:100%; height:100%; overflow:hidden; }}
-                {definition.css}
-                </style></head><body class="fv2-r2"><div id="proof-slot">{rendered}</div></body></html>"""
-                page.set_content(document, wait_until="load")
-                page.evaluate("() => document.fonts.ready")
-                result = page.evaluate("""() => {
-                  const slot = document.getElementById('proof-slot');
-                  const root = slot.firstElementChild;
-                  return {clientWidth:slot.clientWidth,clientHeight:slot.clientHeight,
-                    scrollWidth:Math.max(slot.scrollWidth,root.scrollWidth),
-                    scrollHeight:Math.max(slot.scrollHeight,root.scrollHeight)};
-                }""")
-                if (result["scrollWidth"] > result["clientWidth"] + 2
-                        or result["scrollHeight"] > result["clientHeight"] + 2):
-                    raise _error(
-                        "block_package_overflow",
-                        f"The maximum test content does not fit the {package.size.replace('_', ' ')} block on {trim_name}.",
-                        f"Available {width:.2f} × {height:.3f} inches; rendered {result['scrollWidth']} × {result['scrollHeight']} pixels.",
-                    )
-                measured[trim_name] = {"width_in": round(width, 3),
-                                       "height_in": round(height, 3)}
-        return {"trims": measured, "fixture": "maximum"}
+            for band in AGE_BANDS:
+                for trim_name in trims:
+                    width, height = block_box_in(trim_name, package.units,
+                                                 revision=revision, band=band)
+                    variables = design_tokens(band, trim_name).css_variables()
+                    # The card style has the largest frame, so it is measured.
+                    document = f"""<!doctype html><html><head><style>
+                    * {{ box-sizing:border-box; }} html,body {{ margin:0; padding:0; }}
+                    body {{ font-family:'Comic Neue','Trebuchet MS',Arial,sans-serif; font-size:13pt; }}
+                    #proof-slot {{ width:{width}in; height:{height}in; overflow:hidden; }}
+                    #proof-slot > .wbp-root {{ width:100%; height:100%; overflow:hidden; }}
+                    {definition.css}
+                    </style></head><body class="fv2-r2 fv2-style-card" style="{variables}">
+                    <div id="proof-slot">{rendered}</div></body></html>"""
+                    page.set_content(document, wait_until="load")
+                    page.evaluate("() => document.fonts.ready")
+                    result = page.evaluate("""() => {
+                      const slot = document.getElementById('proof-slot');
+                      const root = slot.firstElementChild;
+                      return {clientWidth:slot.clientWidth,clientHeight:slot.clientHeight,
+                        scrollWidth:Math.max(slot.scrollWidth,root.scrollWidth),
+                        scrollHeight:Math.max(slot.scrollHeight,root.scrollHeight)};
+                    }""")
+                    if (result["scrollWidth"] > result["clientWidth"] + 2
+                            or result["scrollHeight"] > result["clientHeight"] + 2):
+                        failures[(band, trim_name)] = (
+                            f"Ages {band} on {trim_name}: available {width:.2f} × {height:.3f} "
+                            f"inches; rendered {result['scrollWidth']} × "
+                            f"{result['scrollHeight']} pixels.")
+                    if band == DEFAULT_AGE_BAND:
+                        measured[trim_name] = {"width_in": round(width, 3),
+                                               "height_in": round(height, 3)}
+        supported = [band for band in AGE_BANDS
+                     if not any((band, trim_name) in failures for trim_name in trims)]
+        if not supported:
+            raise _error(
+                "block_package_overflow",
+                f"The maximum test content does not fit the {package.size.replace('_', ' ')} "
+                "block at any reader age.",
+                *failures.values(),
+            )
+        return {"trims": measured, "fixture": "maximum", "age_bands": supported}
 
     def publish_block_package(self, payload: str | dict) -> dict:
         """Validate, measure, and save an immutable V2 package for format use."""
@@ -806,6 +832,50 @@ class GuidedManager:
             )
         return package
 
+    def block_age_bands(self, record: dict) -> list[str] | None:
+        """Reader age bands a block's current print proof fits, if recorded."""
+        activation = record.get("activation")
+        if (isinstance(activation, dict)
+                and activation.get("definition_sha256") == record.get("sha256")
+                and activation.get("implementation_sha256") == self.implementation_sha256
+                and isinstance(activation.get("age_bands"), list)):
+            return list(activation["age_bands"])
+        proof = record.get("proof")
+        report = proof.get("report") if isinstance(proof, dict) else None
+        if (isinstance(proof, dict)
+                and proof.get("implementation_sha256") == self.implementation_sha256
+                and isinstance(report, dict) and isinstance(report.get("age_bands"), list)):
+            return list(report["age_bands"])
+        return None
+
+    def _check_format_age_band(self, spec: dict, inventory: dict) -> None:
+        """Refuse a format whose blocks were proved not to fit its readers."""
+        from .format_v2_design import DEFAULT_AGE_BAND
+
+        page_model = spec.get("page_model") if isinstance(spec, dict) else None
+        if not isinstance(page_model, dict) or page_model.get("layout_revision", 1) == 1:
+            return
+        band = page_model.get("age_band", DEFAULT_AGE_BAND)
+        problems = []
+        for entry in spec.get("blocks", []) if isinstance(spec.get("blocks"), list) else []:
+            try:
+                key = (entry["ref"]["id"], entry["ref"]["version"])
+                record = inventory["available_blocks"][key]["record"]
+            except (KeyError, TypeError):
+                continue    # schema validation reports unknown blocks
+            bands = self.block_age_bands(record)
+            if bands is not None and band not in bands:
+                fits = ", ".join(bands) if bands else "no reader age"
+                problems.append(f"{record.get('label', key[0])} fits ages {fits}.")
+        if problems:
+            raise _error(
+                "format_block_age_band",
+                f"Some blocks are too full for readers aged {band}.",
+                *problems,
+                "Choose an older reader age, or make a new version of those blocks with "
+                "less content for this age.",
+            )
+
     def retest_block_package(self, definition_id: str, version: int) -> dict:
         """Re-prove one immutable Block Lab package after the renderer changes.
 
@@ -838,6 +908,7 @@ class GuidedManager:
                 "block", definition_id, version,
                 definition_sha256=record["sha256"],
                 implementation_sha256=self.implementation_sha256,
+                age_bands=proof.get("age_bands"),
             )
             activated = self.store.set_enabled(
                 "block", definition_id, version, True,
