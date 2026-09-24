@@ -942,6 +942,11 @@ def _fill_classes(layout: dict[str, Any]) -> tuple[dict[int, tuple[str, ...]], b
     return {key: tuple(value) for key, value in classes.items()}, grows
 
 
+def layout_grows(layout: Mapping[str, Any]) -> bool:
+    """Whether a validated layout has writing or answer space that uses spare height."""
+    return _fill_classes(dict(layout))[1]
+
+
 def _render_body(layout: dict[str, Any], data: dict[str, Any], icon_renderer: IconRenderer | None,
                  picture_renderer: PictureRenderer | None, *, dynamic_is_escaped: bool,
                  layout_revision: int, shell: Mapping[str, Any] | None = None) -> str:

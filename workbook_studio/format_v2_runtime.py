@@ -30,9 +30,10 @@ from kidsbook import icons as builtin_icons
 from kidsbook.copytext import REVIEW_SENTENCE, copyright_paragraphs
 from kidsbook.fit import browser
 
-from .block_packages import WorkbookBlockPackage
+from .block_packages import WorkbookBlockPackage, layout_grows
 from .build import BuildReadiness, BuildResult
 from . import format_v2_layout as layout
+from . import format_v2_planner as planner
 from .format_v2_design import (
     DEFAULT_AGE_BAND, DEFAULT_BLOCK_STYLE, HEADER_GAP_IN, tokens as design_tokens,
 )
@@ -371,9 +372,13 @@ class FormatV2Runtime(StructuredRuntime):
                     )
                 block_id = slot["block"].get("id")
                 package = self.packages.get(block_id)
+                # Revision 2 lets a block print in a slightly taller slot so
+                # pages can mix block sizes; revision 1 slots are exact.
+                allowed_units = ((package.units,) if package is None or self.layout_revision == 1
+                                 else planner.SLOT_UNITS[package.units])
                 if (package is None or block_id not in permitted
                         or slot["block"].get("version") != package.version
-                        or slot["units"] != package.units):
+                        or slot["units"] not in allowed_units):
                     raise StudioError(
                         "invalid_response",
                         f"Plan page {number}, slot {slot_number} uses an unavailable block or version.",
@@ -385,7 +390,50 @@ class FormatV2Runtime(StructuredRuntime):
                     "invalid_response", f"Plan page {number} must total exactly 15 units, not {total}.",
                     stage=Stage.PLAN,
                 )
+        if self.layout_revision >= 2:
+            problem = planner.repeated_layout_problem(pages)
+            if problem:
+                raise StudioError("invalid_response", problem, stage=Stage.PLAN)
         return data
+
+    def expand_outline(self, outline: dict, meta: dict) -> dict:
+        """Studio's own page plan for a section outline (revision 2)."""
+        if self.layout_revision == 1:
+            raise StudioError("invalid_response",
+                              "This Book Format needs a complete plan, not an outline.",
+                              stage=Stage.PLAN)
+        phase_blocks = {
+            phase["id"]: [planner.PlannerBlock(
+                block_id, self.packages[block_id].version, self.packages[block_id].units,
+                layout_grows(self.packages[block_id].manifest()["layout"]))
+                for block_id in phase["block_ids"]]
+            for phase in self.manifest["progression"]["phases"]
+        }
+        try:
+            return planner.expand_outline(
+                outline, schedule=self.phase_schedule(meta["pages"]), phase_blocks=phase_blocks,
+                max_slots=self.manifest["page_model"]["max_slots"],
+                seed=str(meta.get("studio", {}).get("project_id", meta["title"])),
+            )
+        except planner.OutlineError as exc:
+            raise StudioError("invalid_response", str(exc), stage=Stage.PLAN) from None
+
+    def accept_response(self, service, project, stage: Stage | str, payload,
+                        *, batch_number: int | None = None):
+        """A revision-2 plan may be answered with a section outline.
+
+        Studio expands the outline into the complete plan it saves, so every
+        later stage and the build see an ordinary, fully validated plan.
+        """
+        if self._stage(stage) == Stage.PLAN and self.layout_revision >= 2:
+            from .stages import _parse_response
+
+            data = _parse_response(payload, Stage.PLAN)
+            if planner.is_outline(data):
+                meta = self._meta(service.resolve_project(project))
+                payload = self.expand_outline(data, meta)
+        return super().accept_response(service, project, stage, payload,
+                                       batch_number=batch_number)
 
     def _validate_batch(self, data: dict, expected: list[dict], trim: str) -> dict:
         pages = data.get("pages")
@@ -475,6 +523,40 @@ class FormatV2Runtime(StructuredRuntime):
             f"Page levels: {json.dumps(levels, ensure_ascii=False)}\n"
         )
 
+    def _outline_prompt(self, meta: dict, shared: str) -> str:
+        """Revision 2: the writing model outlines sections; Studio lays out pages."""
+        phases = [
+            {"label": rule["label"], "difficulty": rule["difficulty"],
+             "first_page": rule.get("first_page"), "last_page": rule.get("last_page"),
+             "activities": [self.packages[block_id].label for block_id in rule["block_ids"]]}
+            for rule in (
+                {**item, "label": phase["label"]}
+                for item, phase in zip(self._phase_ranges(meta["pages"]),
+                                       self.manifest["progression"]["phases"]))
+            if rule["page_count"]
+        ]
+        example = {"schema_version": 2, "sections": [
+            {"title": "<section title naming the skill>", "pages": 3},
+            {"title": "<next section title>", "pages": 2}]}
+        return (
+            shared + f"Outline this workbook's {meta['pages']} activity pages as sections. "
+            "Studio then lays out every page itself, choosing and mixing the activities below "
+            "so the book stays varied; do not plan individual pages or blocks.\n"
+            "Return {\"schema_version\": 2, \"sections\": [{\"title\": ..., \"pages\": ...}]}. "
+            f"The section pages must add up to exactly {meta['pages']}. Sections usually "
+            "have 2 to 6 pages.\n"
+            "Every title is a real section title of "
+            f"{layout.MIN_PAGE_TITLE_CHARS} to {layout.MAX_PAGE_TITLE_CHARS} characters that "
+            "names the skill or topic those pages practise, written for the child (for example "
+            "the sound, word family, operation, or idea). It is printed at the top of each page "
+            "and in the table of contents. Order sections from the simplest skill to the "
+            "hardest, following the difficulty phases below. Never use a generic title such as "
+            "'Activity 3', 'Page 3', or 'Practice', and never copy the placeholder titles.\n"
+            f"Difficulty phases and the activities Studio can use in each: "
+            f"{json.dumps(phases, ensure_ascii=False)}\n"
+            f"JSON shape example: {json.dumps(example, ensure_ascii=False)}"
+        )
+
     def get_prompt(self, service, project, stage: Stage | str,
                    *, batch_number: int | None = None) -> str:
         stage = self._stage(stage)
@@ -486,6 +568,8 @@ class FormatV2Runtime(StructuredRuntime):
                 "stage_skipped", "This Book Format already pins its block packages.",
                 stage=Stage.BLOCKS,
             )
+        if stage == Stage.PLAN and self.layout_revision >= 2:
+            return self._outline_prompt(meta, shared)
         if stage == Stage.PLAN:
             schedule = self.phase_schedule(meta["pages"])
             examples = [self._sample_plan_page(number, schedule[number - 1])
@@ -495,30 +579,11 @@ class FormatV2Runtime(StructuredRuntime):
                 {"block": _ref_json((package.id, package.version)), "units": package.units}
                 for package in self.packages.values()
             ]
-            titles = ""
-            if self.layout_revision >= 2:
-                labels = {phase["id"]: phase["label"]
-                          for phase in self.manifest["progression"]["phases"]}
-                for rule in phase_rules:
-                    rule["label"] = labels[rule["id"]]
-                titles = (
-                    "Every title is a real section title of "
-                    f"{layout.MIN_PAGE_TITLE_CHARS} to {layout.MAX_PAGE_TITLE_CHARS} characters "
-                    "that names the skill or topic the page practises, written for the child "
-                    "(for example the sound, word family, operation, or idea). It is printed at "
-                    "the top of the page and in the table of contents. Consecutive pages that "
-                    "practise the same skill share the same title, usually for 2 to 6 pages; "
-                    "start a new title when the skill changes. Order sections from the "
-                    "simplest skill to the hardest. Never use a generic title such as "
-                    "'Activity 3', 'Page 3', or 'Practice', and never copy the placeholder "
-                    "title from the example.\n"
-                )
             return (
                 shared + f"Create exactly {meta['pages']} content pages using schema_version 2. "
                 "Every page has page, phase, title, and slots. Every slot has slot, units, and "
                 "an exact block {id, version}. Slot numbers start at 1. Every page must total "
                 "exactly 15 units and may not mix phases. Use only blocks allowed by that phase.\n"
-                + titles +
                 f"Exact block choices: {json.dumps(choices, ensure_ascii=False)}\n"
                 f"Required progression: {json.dumps(phase_rules, ensure_ascii=False)}\n"
                 f"JSON shape example: {json.dumps({'schema_version': 2, 'pages': examples}, ensure_ascii=False)}"
@@ -860,7 +925,8 @@ class FormatV2Runtime(StructuredRuntime):
                             grid-template-rows:repeat(15,minmax(0,1fr));min-height:0}}
         .format-slot {{min-height:0;padding:{padding}pt;color:#111;border-color:{theme['rule_color']}}}
         .format-units-3 {{grid-row:span 3}} .format-units-5 {{grid-row:span 5}}
-        .format-units-15 {{grid-row:span 15}}
+        .format-units-4 {{grid-row:span 4}} .format-units-6 {{grid-row:span 6}}
+        .format-units-7 {{grid-row:span 7}} .format-units-15 {{grid-row:span 15}}
         .format-slot > section {{height:100%;min-height:0}}
         {self.blocks.css}
         {extra_css}

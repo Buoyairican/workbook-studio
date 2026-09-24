@@ -7,7 +7,8 @@ script goes through the real Studio path in a temporary library:
    every reader age band;
 2. one Book Format per book is published, which runs the whole-format
    private print test;
-3. each book is planned, filled, built and preflighted at 6x9 and 8.5x11.
+3. each book gives Studio only a section outline; Studio's planner lays out
+   every page, and the book is filled, built and preflighted at 6x9 and 8.5x11.
 
 It then measures every activity slot in the finished HTML (blank space in the
 slot, smallest printed text) and writes, under ``output/benchmark/`` unless
@@ -338,19 +339,22 @@ def _format_spec(book: Book, packages: dict) -> dict:
     }
 
 
-def _plan_and_content(book: Book, packages: dict) -> tuple[dict, list[dict]]:
-    plan, pages = [], []
-    for index, (title, block) in enumerate(book.sections):
-        units = PACKAGE_UNITS[packages[block]["size"]]
-        for repeat in range(3):
-            number = index * 3 + repeat + 1
-            slots = [{"slot": slot, "units": units, "block": {"id": block, "version": 1}}
-                     for slot in range(1, 15 // units + 1)]
-            plan.append({"page": number, "phase": "practice", "title": title, "slots": slots})
-            pages.append({"page": number, "slots": [
-                {"slot": slot["slot"], "block": slot["block"],
-                 "content": book.content(block, number, slot["slot"])} for slot in slots]})
-    return {"schema_version": 2, "pages": plan}, pages
+def _outline(book: Book) -> dict:
+    """The only planning input a writing model gives Studio: titled sections."""
+    return {"schema_version": 2,
+            "sections": [{"title": title, "pages": 3} for title, _ in book.sections]}
+
+
+def _content(book: Book, plan: dict) -> list[dict]:
+    return [{"page": entry["page"], "slots": [
+        {"slot": slot["slot"], "block": slot["block"],
+         "content": book.content(slot["block"]["id"], entry["page"], slot["slot"])}
+        for slot in entry["slots"]]} for entry in plan["pages"]]
+
+
+def _recipes(plan: dict) -> set[tuple[int, ...]]:
+    return {tuple(sorted((slot["units"] for slot in entry["slots"]), reverse=True))
+            for entry in plan["pages"]}
 
 
 _MEASURE = """() => [...document.querySelectorAll('.fv2-content-page .format-slot')].map(slot => {
@@ -427,13 +431,13 @@ def run(out: Path, selected: list[str] | None = None) -> dict:
                 entry["details"] = list(getattr(exc, "details", ()) or ())
                 continue
             runtime = category.runtime
-            plan, pages = _plan_and_content(book, packages)
+            page_count = 3 * len(book.sections)
             for trim in TRIMS:
                 project = root / "projects" / f"{book.key}-{trim}"
                 (project / "content").mkdir(parents=True)
                 meta = {"niche": book.title, "title": book.title,
                         "author": "Workbook Studio Benchmark", "audience": book.audience,
-                        "pages": len(plan["pages"]), "year": 2026, "trim": trim,
+                        "pages": page_count, "year": 2026, "trim": trim,
                         "details": {}, "studio": {
                             "schema_version": 1, "project_id": project.name,
                             "generation_mode": "manual",
@@ -442,6 +446,9 @@ def run(out: Path, selected: list[str] | None = None) -> dict:
                             "style": {"id": f"format-{record['id']}",
                                       "version": record["version"]},
                             "definition_fingerprints": {}}}
+                # Studio lays out every page from the outline (stage 5 planner).
+                plan = runtime.expand_outline(_outline(book), meta)
+                pages = _content(book, plan)
                 intro = {"heading": "Welcome!",
                          "paragraphs": [f"This book practises {book.title.lower()}.",
                                         "Take your time and do one page a day."]}
@@ -478,6 +485,9 @@ def run(out: Path, selected: list[str] | None = None) -> dict:
                     "pages": manifest["preflight"]["pages"],
                     "preflight_ok": manifest["preflight"]["ok"],
                     "slots": len(slots),
+                    "recipes": len(_recipes(plan)),
+                    "blocks_used": len({slot["block"]["id"] for entry in plan["pages"]
+                                        for slot in entry["slots"]}),
                     "blank_median": round(statistics.median(blanks), 3),
                     "blank_worst": round(max(blanks), 3),
                     "too_empty": sum(blank > 1 - MIN_FILL for blank in blanks),
@@ -494,22 +504,22 @@ def _markdown(report: dict) -> str:
              "Blank = share of a slot's box with no printed content between the first and "
              "last mark (lower is fuller).", "",
              "| Book | Ages | Trim | Pages | Preflight | Blank median | Blank worst | "
-             f"Slots under {MIN_FILL:.0%} filled | Smallest text |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             f"Slots under {MIN_FILL:.0%} filled | Page layouts | Activities | Smallest text |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for key, book in report["books"].items():
         if "error" in book:
-            lines.append(f"| {key} | {book['band']} | both | – | FAILED: {book['error']} | | | | |")
+            lines.append(f"| {key} | {book['band']} | both | – | FAILED: {book['error']} | | | | | | |")
             continue
         for trim, row in book["trims"].items():
             if "error" in row:
                 lines.append(f"| {key} | {book['band']} | {trim} | – | FAILED: {row['error']} "
-                             f"{' '.join(row['details'])} | | | | |")
+                             f"{' '.join(row['details'])} | | | | | | |")
                 continue
             lines.append(
                 f"| {key} | {book['band']} | {trim} | {row['pages']} | "
                 f"{'pass' if row['preflight_ok'] else 'FAIL'} | {row['blank_median']:.0%} | "
                 f"{row['blank_worst']:.0%} | {row['too_empty']} of {row['slots']} | "
-                f"{row['smallest_text_pt']}pt |")
+                f"{row['recipes']} | {row['blocks_used']} | {row['smallest_text_pt']}pt |")
     lines += ["", "## Reader ages each block fits", ""]
     lines += [f"- {block}: {', '.join(bands)}" for block, bands in report["blocks"].items()]
     return "\n".join(lines) + "\n"

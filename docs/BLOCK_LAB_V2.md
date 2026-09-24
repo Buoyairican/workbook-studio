@@ -249,6 +249,37 @@ unchanged. Early-literacy starters fit ages 4-6 (most also 7-9); Long Reading
 Passage is for ages 10-14; the rest fit ages 7-9 and older. The Library shows
 the exact ages each one fits.
 
+## Studio page planner and mixed pages
+
+For a Book Format with the current design, the plan stage asks the writing
+model only for a section outline:
+
+```json
+{"schema_version": 2, "sections": [{"title": "Short A Words", "pages": 3}]}
+```
+
+The section pages must add up to the book's page count, and every title must
+be a real section title. Studio then lays out every page itself and saves the
+complete plan; the content stage is unchanged. A complete page-by-page plan is
+still accepted.
+
+Pages can mix block sizes because a slot may be a little taller than its
+block: a 1/5 block can print in 3 or 4 of the page's 15 units, a 1/3 block in
+5, 6 or 7. The planner's page layouts are three 1/3 blocks, five 1/5 blocks,
+one full page, a 1/3 block with two 1/5 blocks, two 1/3 blocks with one 1/5
+block, and a 1/3 block with three 1/5 blocks. It chooses them with variety
+rules:
+
+- every allowed activity is used about equally often;
+- the same page layout and the same activities are not repeated on the next
+  page, and one activity is not repeated within a page when another exists;
+- at most one full-page activity in any four pages;
+- a taller slot goes to a block with writing, drawing or answer space that
+  uses it, never to one that would only gain blank space.
+
+The same outline always gives the same plan for a book. A complete plan written
+by the model may not repeat one page layout more than three pages in a row.
+
 ## Benchmark
 
 `python -B scripts/benchmark_formats.py run` builds eight sample books from the starter blocks (phonics,
@@ -270,7 +301,7 @@ builder writes the current design, revision 2, into every new version:
   contents that lists each section with its first page number and continues
   onto more pages when needed, and the introduction;
 - blocks use the fill rules above;
-- the plan must give every page a real section title of 3 to 40 characters
+- every page has a real section title of 3 to 40 characters
   that fits on one line. Generic titles such as "Activity 3" or "Page 3" are
   rejected. Consecutive pages that practise the same skill share a title and
   become one contents entry;
