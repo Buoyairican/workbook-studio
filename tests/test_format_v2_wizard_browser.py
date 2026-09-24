@@ -1,4 +1,4 @@
-"""The Book Format V2 wizard gates resources and posts one closed manifest."""
+"""The Book Format V2 wizard: blocks first, their resources ticked for you, one closed manifest."""
 from __future__ import annotations
 
 import json
@@ -75,7 +75,7 @@ def _route_library(page, catalog, posts, uploads=None):
     page.route("**/api/library**", handler)
 
 
-def test_v2_wizard_requires_resources_then_posts_closed_dynamic_format(tmp_path):
+def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(tmp_path):
     posts = []
     with running_app(tmp_path / "books") as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -87,27 +87,29 @@ def test_v2_wizard_requires_resources_then_posts_closed_dynamic_format(tmp_path)
             page.locator('[data-library-tab="categories"]').click()
 
             assert "Existing books stay pinned" in page.locator(".format-wizard").inner_text()
+            steps = page.locator(".format-steps li").all_inner_texts()
+            assert [" ".join(step.split()[1:]) for step in steps] == [
+                "Basics", "Blocks", "Title page", "Progression", "Review"]
             page.locator("#format-id").fill("cvc-practice")
             page.locator("#format-label").fill("CVC Practice")
             page.locator("#format-description").fill("A varied CVC workbook.")
             page.locator("#format-v2-next").click()
 
-            # The resource gate refuses to reveal/use blocks until its resources are exact.
+            # Blocks come first; the error appears next to the Continue button.
             page.locator("#format-v2-next").click()
-            page.locator("#library-error").wait_for()
-            assert "both a body font" in page.locator("#library-error").inner_text()
-            page.locator('[data-format-icon=""]').check()
-            page.locator('[data-format-picture=""]').check()
-            page.locator("#format-body-font").select_option("atkinson@1")
-            page.locator("#format-heading-font").select_option("atkinson@1")
-            page.locator("#format-v2-next").click()
-
+            page.locator(".inline-message").wait_for()
+            assert "at least one block" in page.locator(".inline-message").inner_text()
             page.locator('[data-format-block=""]').check()
             assert "5 of 15 page units" in page.locator(".format-wizard").inner_text()
             page.locator("#format-v2-next").click()
+
+            # No resources step: straight on to the title page.
+            assert "Title page" in page.locator(".format-steps li.current").inner_text()
             page.locator("#format-v2-next").click()  # trusted dynamic title
             page.locator('[name="format-progression-mode"][value="easy-to-hard"]').check()
             page.locator("#format-v2-next").click()
+            # Review: the font the block needs is already chosen.
+            assert page.locator("#format-body-font").input_value() == "atkinson@1"
             page.locator("#format-v2-activate").click()
             page.locator("#library-notice").wait_for()
 
@@ -121,7 +123,10 @@ def test_v2_wizard_requires_resources_then_posts_closed_dynamic_format(tmp_path)
             assert payload["spec"]["blocks"] == [{
                 "ref": {"id": "picture-sound", "version": 3}, "allowed_units": [5],
             }]
+            # Exactly the resources the chosen block pins, added automatically.
+            assert payload["spec"]["icons"] == [{"id": "apple", "version": 2}]
             assert payload["spec"]["pictures"] == [{"id": "cvc-cat", "version": 1}]
+            assert payload["spec"]["fonts"]["body"] == {"id": "atkinson", "version": 1}
             # Every new version is built with the current page design.
             assert payload["spec"]["page_model"]["layout_revision"] == 2
             assert payload["spec"]["page_model"]["age_band"] == "7-9"
@@ -149,18 +154,6 @@ def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
             page.locator("#format-description").fill("CVC pages with my own first page.")
             page.locator('[data-format-trim][value="8.5x11"]').uncheck()
             page.locator("#format-v2-next").click()
-
-            page.locator('[data-format-icon=""]').check()
-            page.locator('[data-format-picture=""]').check()
-            page.locator("#format-font-id").fill("friendly-font")
-            page.locator("#format-font-label").fill("Friendly Font")
-            page.locator("#format-font-file").set_input_files({
-                "name": "friendly.ttf", "mimeType": "font/ttf", "buffer": b"font-bytes",
-            })
-            page.locator("#format-upload-font").click()
-            page.locator("#format-body-font").select_option("friendly-font@1")
-            page.locator("#format-heading-font").select_option("friendly-font@1")
-            page.locator("#format-v2-next").click()
             page.locator('[data-format-block=""]').check()
             page.locator("#format-v2-next").click()
 
@@ -172,14 +165,26 @@ def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
             page.get_by_text("My cover title (6x9)", exact=False).wait_for()
             page.locator("#format-v2-next").click()
             page.locator("#format-v2-next").click()
+
+            # Fonts live on Review.
+            page.get_by_text("Upload another font").click()
+            page.locator("#format-font-id").fill("friendly-font")
+            page.locator("#format-font-label").fill("Friendly Font")
+            page.locator("#format-font-file").set_input_files({
+                "name": "friendly.ttf", "mimeType": "font/ttf", "buffer": b"font-bytes",
+            })
+            page.locator("#format-upload-font").click()
+            page.locator("#format-body-font").select_option("friendly-font@1")
+            page.locator("#format-heading-font").select_option("friendly-font@1")
             page.locator("#format-v2-activate").click()
             page.locator("#library-notice").wait_for()
 
-            assert [item[0] for item in uploads] == ["font", "pdf"]
-            assert uploads[0][2] == b"font-bytes"
-            assert uploads[1][2] == b"%PDF-test"
+            assert [item[0] for item in uploads] == ["pdf", "font"]
+            assert uploads[0][2] == b"%PDF-test"
+            assert uploads[1][2] == b"font-bytes"
             spec = posts[0]["spec"]
             assert spec["supported_trims"] == ["6x9"]
+            assert spec["fonts"]["heading"] == {"id": "friendly-font", "version": 1}
             assert spec["title_page"] == {
                 "mode": "pdf", "pages": {"6x9": {"id": "my-cover-title-6x9", "version": 1}},
             }
@@ -190,36 +195,44 @@ def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
             browser.close()
 
 
-def test_format_block_step_names_each_missing_exact_resource(tmp_path):
+def test_blocks_with_missing_resources_are_hidden_and_explained(tmp_path):
     posts = []
+    catalog = _catalog()
+    catalog["format_v2"]["pictures"] = []          # the picture was removed or switched off
+    catalog["format_v2"]["blocks"].append({
+        "id": "quick-write", "version": 1, "label": "Quick Write",
+        "spec": {"schema_version": 2, "size": "one_fifth",
+                 "assets": {"icons": [], "pictures": [], "fonts": []}},
+    })
     with running_app(tmp_path / "books") as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page()
-            _route_library(page, _catalog(), posts)
+            _route_library(page, catalog, posts)
             page.goto(base)
             page.locator("#open-library").click()
             page.locator('[data-library-tab="categories"]').click()
             page.locator("#format-id").fill("missing-resource-proof")
             page.locator("#format-label").fill("Missing Resource Proof")
-            page.locator("#format-description").fill(
-                "Browser fixture for exact block dependency guidance.",
-            )
+            page.locator("#format-description").fill("Browser fixture for hidden blocks.")
             page.locator("#format-v2-next").click()
 
-            # Fonts are required to leave Resources. Deliberately omit the
-            # icon and picture required by Picture Sound.
-            page.locator("#format-body-font").select_option("atkinson@1")
-            page.locator("#format-heading-font").select_option("atkinson@1")
-            page.locator("#format-v2-next").click()
+            # Picture Sound cannot be offered, and the page says why.
+            assert page.locator('[data-format-block][value="picture-sound@3"]').count() == 0
+            hidden = page.locator(".format-unavailable")
+            assert "1 block is hidden" in hidden.inner_text()
+            hidden.locator("summary").click()
+            assert "Picture Sound" in hidden.inner_text()
+            assert "picture cvc-cat v1" in hidden.inner_text()
 
-            assert page.locator('[data-format-block=""]').count() == 0
-            unavailable = page.locator(".format-unavailable")
-            assert unavailable.count() == 1
-            text = unavailable.inner_text()
-            assert "Picture Sound" in text
-            assert "icon Apple (apple@2)" in text
-            assert "picture CVC Cat (cvc-cat@1)" in text
-            assert "Create a V2 block" not in page.locator("#main").inner_text()
+            # Searching (and pressing Enter) never loses a tick or reloads Studio.
+            search = page.locator("#format-block-search")
+            search.fill("quick")
+            search.press("Enter")
+            page.locator('[data-format-block][value="quick-write@1"]').check()
+            search.fill("nothing matches this")
+            search.fill("")
+            assert page.locator('[data-format-block][value="quick-write@1"]').is_checked()
+            assert "Selected (1): Quick Write" in page.locator("[data-choice-summary]").inner_text()
         finally:
             browser.close()
