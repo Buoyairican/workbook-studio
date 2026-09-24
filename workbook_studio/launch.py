@@ -10,10 +10,10 @@ import webbrowser
 from pathlib import Path
 
 
-def _already_running(port: int) -> bool:
+def _already_running(port: int, timeout: float = 2.0) -> bool:
     try:
         with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/api/session", timeout=0.5,
+            f"http://127.0.0.1:{port}/api/session", timeout=timeout,
         ) as response:
             import json
             return json.load(response).get("app") == "workbook-studio"
@@ -35,6 +35,14 @@ def main() -> None:
         try:
             listening.bind(("127.0.0.1", preferred))
         except OSError:
+            # Studio may be running but busy with a long print test.  Opening
+            # that window is always better than a second Studio on another
+            # port working on the same library.
+            for _ in range(5):
+                if _already_running(preferred):
+                    webbrowser.open(f"http://127.0.0.1:{preferred}/")
+                    return
+                time.sleep(1)
             listening.bind(("127.0.0.1", 0))
         listening.listen(128)
         port = listening.getsockname()[1]

@@ -6,6 +6,7 @@ import json
 import secrets
 import os
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
@@ -90,10 +91,80 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     )
     app.mount("/assets", StaticFiles(directory=ASSETS), name="assets")
 
+    # Long Library work (print tests, activation, installing block packs) is
+    # tracked here so it is safe to close or reload the Studio window while it
+    # runs: the work, and the registry reload that makes its result visible,
+    # finish in their worker thread even if the request that started them is
+    # gone, and a reopened window can show what is still running.  Print tests
+    # start a browser each, so they run one at a time, and the same job cannot
+    # be started twice.
+    library_tasks: dict[str, dict] = {}
+    library_task_lock = threading.Lock()
+    proof_gate = threading.Lock()
+
+    async def library_task(key: str, label: str, work, done: str):
+        now = time.time()
+        with library_task_lock:
+            for old_key in [name for name, item in library_tasks.items()
+                            if item["finished"] and now - item["finished"] > 1800]:
+                del library_tasks[old_key]
+            current = library_tasks.get(key)
+            if current and current["state"] in ("waiting", "running"):
+                raise StudioError(
+                    "library_task_running",
+                    f"{label} is still running in the background. Studio shows the "
+                    "result here when it finishes; you can keep working meanwhile.")
+            entry = {"key": key, "label": label, "state": "waiting", "message": "",
+                     "started": now, "finished": None}
+            library_tasks[key] = entry
+
+        def finish(state: str, message: str) -> None:
+            with library_task_lock:
+                entry.update(state=state, message=message, finished=time.time())
+
+        def run():
+            with proof_gate:
+                with library_task_lock:
+                    entry["state"] = "running"
+                try:
+                    result = work()
+                except StudioError as exc:
+                    finish("error", "\n".join((exc.message, *exc.details)))
+                    raise
+                except Exception as exc:
+                    finish("error", f"{label} stopped: {exc}")
+                    raise
+                try:
+                    service.reload_guided_registry()
+                finally:
+                    finish("complete", done)
+                return result
+
+        return await run_in_threadpool(run)
+
+    async def then_reload(work, *args, **kwargs):
+        """Run a quick Library change and its registry reload as one unit."""
+        def run():
+            try:
+                return work(*args, **kwargs)
+            finally:
+                service.reload_guided_registry()
+        return await run_in_threadpool(run)
+
+    @app.get("/api/library/activity")
+    def library_activity():
+        now = time.time()
+        with library_task_lock:
+            items = [{**item, "seconds": round(now - item["started"])}
+                     for item in library_tasks.values()]
+        items.sort(key=lambda item: item["started"])
+        return JSONResponse({"tasks": items}, headers={"Cache-Control": "no-store"})
+
     @app.exception_handler(StudioError)
     async def studio_error(request: Request, exc: StudioError):
         status = 404 if exc.code == "project_not_found" else 400
-        if exc.code in ("already_accepted", "stage_locked", "repair_busy", "stale_repair"):
+        if exc.code in ("already_accepted", "stage_locked", "repair_busy", "stale_repair",
+                        "library_task_running"):
             status = 409
         return JSONResponse(status_code=status, content={"error": exc.as_dict()})
 
@@ -136,7 +207,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         return FileResponse(ASSETS / "index.html", media_type="text/html")
 
     @app.get("/api/session")
-    def session():
+    async def session():
         return JSONResponse(
             {"app": "workbook-studio", "token": token},
             headers={"Cache-Control": "no-store"},
@@ -173,14 +244,14 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 or not isinstance(body["label"], str)
                 or not isinstance(body["spec"], dict)):
             raise StudioError("invalid_library_definition", "Complete every required definition field.")
-        try:
-            record = await run_in_threadpool(
-                manager.publish, kind, body["id"], body["label"], body["spec"],
-            )
-        except (ValueError, TypeError) as exc:
-            raise StudioError("invalid_library_definition", "This definition needs correction.",
-                              details=(str(exc),)) from None
-        service.reload_guided_registry()
+        def publish():
+            try:
+                return manager.publish(kind, body["id"], body["label"], body["spec"])
+            except (ValueError, TypeError) as exc:
+                raise StudioError("invalid_library_definition", "This definition needs correction.",
+                                  details=(str(exc),)) from None
+        record = await library_task(f"publish:{kind}:{body['id']}", f"Testing {body['label']}",
+                                    publish, f"{body['label']} was tested and saved.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/icons/bulk")
@@ -195,11 +266,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         if (not isinstance(body, dict) or set(body) != {"files", "license", "attribution", "source"}
                 or not isinstance(body.get("files"), list)):
             raise StudioError("invalid_bulk_icon", "Choose icons and complete their shared details.")
-        result = await run_in_threadpool(
+        result = await then_reload(
             manager.publish_bulk_icons, body["files"], license=body.get("license"),
             attribution=body.get("attribution"), source=body.get("source"),
         )
-        service.reload_guided_registry()
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/pictures/bulk")
@@ -219,14 +289,13 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 "invalid_bulk_picture",
                 "Choose PNG pictures and complete their shared details.",
             )
-        result = await run_in_threadpool(
+        result = await then_reload(
             manager.publish_bulk_pictures,
             body["files"],
             license=body.get("license"),
             attribution=body.get("attribution"),
             source=body.get("source"),
         )
-        service.reload_guided_registry()
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/library/pictures/{definition_id}/{version}/preview")
@@ -268,11 +337,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         if (not isinstance(body, dict) or set(body) != {"enabled"}
                 or type(body.get("enabled")) is not bool):
             raise StudioError("invalid_picture_state", "Choose enabled or disabled.")
-        record = await run_in_threadpool(
+        record = await then_reload(
             manager.set_picture_enabled,
             definition_id, version, body["enabled"],
         )
-        service.reload_guided_registry()
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/library/pictures/{definition_id}/{version}")
@@ -280,10 +348,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         manager = service.guided_manager
         if manager is None:
             raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        removed = await run_in_threadpool(
+        removed = await then_reload(
             manager.delete_picture, definition_id, version,
         )
-        service.reload_guided_registry()
         return JSONResponse({"removed": removed}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/blocks/import-package")
@@ -301,10 +368,11 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 or not isinstance(body["package"], str)
                 or (approved is not None and not isinstance(approved, str))):
             raise StudioError("invalid_block_package", "Paste one complete block package.")
-        record = await run_in_threadpool(
+        record = await library_task(
+            "block-save", "Saving a block",
             functools.partial(manager.publish_block_package, _unfenced(body["package"]),
-                              approved_fingerprint=approved))
-        service.reload_guided_registry()
+                              approved_fingerprint=approved),
+            "The block was print-tested and saved.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/blocks/preview")
@@ -319,7 +387,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             raise StudioError("invalid_block_package", "Paste one complete block package.") from None
         if not isinstance(body, dict) or set(body) != {"package"} or not isinstance(body["package"], str):
             raise StudioError("invalid_block_package", "Paste one complete block package.")
-        result = await run_in_threadpool(manager.preview_block_package, _unfenced(body["package"]))
+        result = await library_task(
+            "block-preview", "The block preview",
+            functools.partial(manager.preview_block_package, _unfenced(body["package"])),
+            "The block preview finished. Test it again to see the pictures.")
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/blocks/starter-pack")
@@ -328,8 +399,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         manager = service.guided_manager
         if manager is None:
             raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        result = await run_in_threadpool(manager.install_starter_blocks)
-        service.reload_guided_registry()
+        result = await library_task(
+            "starter-pack", "Adding starter blocks", manager.install_starter_blocks,
+            "The starter blocks were tested and added.")
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/blocks/classic-pack")
@@ -338,8 +410,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         manager = service.guided_manager
         if manager is None:
             raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        result = await run_in_threadpool(manager.install_classic_blocks)
-        service.reload_guided_registry()
+        result = await library_task(
+            "classic-pack", "Adding classic blocks", manager.install_classic_blocks,
+            "The classic blocks were tested and added.")
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/blocks/{definition_id}/{version}/retest")
@@ -348,10 +421,11 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         manager = service.guided_manager
         if manager is None:
             raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        record = await run_in_threadpool(
-            manager.retest_block_package, definition_id, version,
-        )
-        service.reload_guided_registry()
+        record = await library_task(
+            f"block-retest:{definition_id}@{version}",
+            f"The print test of block {definition_id} v{version}",
+            functools.partial(manager.retest_block_package, definition_id, version),
+            f"Block {definition_id} v{version} passed its print test.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/blocks/prompt")
@@ -463,10 +537,11 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 or not isinstance(body.get("spec"), dict)):
             raise StudioError("invalid_book_format_v2", "Complete the Book Format wizard.")
         try:
-            record = await run_in_threadpool(
-                manager.publish_format_v2,
-                body["id"], body["label"], body["spec"],
-            )
+            record = await library_task(
+                f"format-publish:{body['id']}", f"The print test of {body['label']}",
+                functools.partial(manager.publish_format_v2,
+                                  body["id"], body["label"], body["spec"]),
+                f"{body['label']} was tested and activated.")
         except FormatV2ValidationError as exc:
             raise StudioError(
                 "invalid_book_format_v2",
@@ -477,7 +552,6 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                     for item in exc.diagnostics
                 ),
             ) from None
-        service.reload_guided_registry()
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/v2/formats/{definition_id}/{version}/enabled")
@@ -492,11 +566,13 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             raise StudioError("invalid_library_state", "Choose enabled or disabled.") from None
         if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
             raise StudioError("invalid_library_state", "Choose enabled or disabled.")
-        record = await run_in_threadpool(
-            manager.set_format_v2_enabled,
-            definition_id, version, body["enabled"],
-        )
-        service.reload_guided_registry()
+        record = await library_task(
+            f"format-enable:{definition_id}@{version}",
+            f"{'Testing' if body['enabled'] else 'Disabling'} Book Format {definition_id} v{version}",
+            functools.partial(manager.set_format_v2_enabled,
+                              definition_id, version, body["enabled"]),
+            f"Book Format {definition_id} v{version} was "
+            f"{'tested and activated' if body['enabled'] else 'disabled'}.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/library/v2/formats/{definition_id}/{version}")
@@ -504,10 +580,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         manager = service.guided_manager
         if manager is None:
             raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        removed = await run_in_threadpool(
+        removed = await then_reload(
             manager.delete_format_v2, definition_id, version,
         )
-        service.reload_guided_registry()
         return JSONResponse(
             {"removed": removed}, headers={"Cache-Control": "no-store"},
         )
@@ -525,14 +600,16 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             raise StudioError("invalid_library_state", "Choose enabled or disabled.") from None
         if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
             raise StudioError("invalid_library_state", "Choose enabled or disabled.")
-        try:
-            record = await run_in_threadpool(
-                manager.set_enabled, kind, definition_id, version, body["enabled"],
-            )
-        except (ValueError, TypeError) as exc:
-            raise StudioError("invalid_library_definition", "This definition needs correction.",
-                              details=(str(exc),)) from None
-        service.reload_guided_registry()
+        def set_enabled():
+            try:
+                return manager.set_enabled(kind, definition_id, version, body["enabled"])
+            except (ValueError, TypeError) as exc:
+                raise StudioError("invalid_library_definition", "This definition needs correction.",
+                                  details=(str(exc),)) from None
+        record = await library_task(
+            f"enable:{kind}:{definition_id}@{version}",
+            f"{'Testing' if body['enabled'] else 'Disabling'} {definition_id} v{version}",
+            set_enabled, f"{definition_id} v{version} was updated.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/library/{kind}/{definition_id}/{version}")
