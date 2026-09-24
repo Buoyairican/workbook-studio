@@ -44,15 +44,32 @@ MEASURE_JS = """(rootSelector) => {
     if (!node.textContent.trim()) continue;
     const range = document.createRange(); range.selectNodeContents(node);
     for (const r of range.getClientRects()) add('text', r, node.parentElement);
-    smallest = Math.min(smallest, parseFloat(getComputedStyle(node.parentElement).fontSize) * 0.75);
+    let size = parseFloat(getComputedStyle(node.parentElement).fontSize) * 0.75;
+    // SVG text is sized in viewBox units: scale it to its printed size.
+    const svg = node.parentElement.closest('svg');
+    if (svg && svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width)
+      size *= svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+    smallest = Math.min(smallest, size);
   }
   const selectors = ['.wbp-picture', '.wbp-icon', '.wbp-letter-box', '.wbp-answer-cell',
     '.wbp-count-item', '.wbp-count-answer', '.wbp-match-dot', '.wbp-choice-marker',
     '.wbp-writing-line', '.wbp-hand-row', '.wbp-answer-area', '.wbp-answer-box', '.wbp-draw-box',
-    '.wbp-sort-area', '.wbp-table', '.wbp-number-line', '.wbp-blank', '.wbp-word-bank'];
+    '.wbp-sort-area', '.wbp-table', '.wbp-number-line', '.wbp-blank', '.wbp-word-bank',
+    '.wbp-clock-face', '.wbp-ten-grid'];
   for (const node of root.querySelectorAll(selectors.join(','))) {
     const kind = selectors.find(s => node.matches(s)).slice(5);
     add(kind, node.getBoundingClientRect(), node);
+  }
+  // Classic blocks draw with SVG and plain bordered boxes: count their
+  // drawings and every bordered or shaded box that has no child elements.
+  for (const node of root.querySelectorAll('.wbp-classic *')) {
+    if (node.closest('.wbp-classic-sprite')) continue;
+    const style = getComputedStyle(node);
+    const drawn = node.tagName === 'svg' || node.tagName === 'img';
+    const boxed = !node.children.length && (parseFloat(style.borderTopWidth) > 0
+      || parseFloat(style.borderBottomWidth) > 0 || (style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+      && style.backgroundColor !== 'transparent'));
+    if (drawn || boxed) add('classic', node.getBoundingClientRect(), node);
   }
   let top = Infinity, bottom = -Infinity;
   for (const m of marks) if (body.contains(m.node)) {

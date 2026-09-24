@@ -45,6 +45,10 @@ _PROOF_IMPLEMENTATION_FILES = (
     "workbook_studio/structured_runtime.py",
     "workbook_studio/block_packages.py",
     "workbook_studio/format_v2_layout.py",
+    "workbook_studio/block_components.py",
+    "workbook_studio/block_quality.py",
+    "workbook_studio/format_v2_design.py",
+    "workbook_studio/classic_blocks.py",
     "kidsbook/config.py",
     "kidsbook/export.py",
     "kidsbook/fit.py",
@@ -731,7 +735,7 @@ class GuidedManager:
                         #proof-slot > .wbp-root {{ width:100%; height:100%; overflow:hidden; }}
                         {definition.css}
                         </style></head><body class="fv2-r2 fv2-style-card" style="{sizes.css_variables()}">
-                        <div id="proof-slot">{markup}</div></body></html>"""
+                        <div id="proof-slot" class="format-units-{package.units}">{markup}</div></body></html>"""
                         page.set_content(document, wait_until="load")
                         page.evaluate("() => document.fonts.ready")
                         result = page.evaluate(MEASURE_JS, "#proof-slot")
@@ -903,18 +907,28 @@ class GuidedManager:
             )
         return package
 
-    def install_starter_blocks(self) -> dict:
-        """Add every Studio starter block not already in the library.
+    def install_classic_blocks(self) -> dict:
+        """Add the original engine's classic blocks that fit the current design."""
+        from .classic_blocks import classic_package, sizes
 
-        Each starter is published through ``publish_block_package``: the same
-        validation and every-age print proof as a pasted Block Lab package.
-        An ID the library already has is left alone, so user versions win.
-        """
+        return self._install_packages(classic_package(block_id) for block_id in sorted(sizes()))
+
+    def install_starter_blocks(self) -> dict:
+        """Add every Studio starter block not already in the library."""
         from .starter_blocks import starter_blocks
 
+        return self._install_packages(starter_blocks())
+
+    def _install_packages(self, packages) -> dict:
+        """Publish ready-made packages whose IDs the library does not have yet.
+
+        Each one goes through ``publish_block_package``: the same validation
+        and every-age print proof as a pasted Block Lab package.  An ID the
+        library already has is left alone, so user versions win.
+        """
         existing = {record["id"] for record in self.store.list("block")}
         installed, skipped = [], []
-        for package in starter_blocks():
+        for package in packages:
             if package["id"] in existing:
                 skipped.append(package["id"])
                 continue

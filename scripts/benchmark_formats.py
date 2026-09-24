@@ -1,4 +1,4 @@
-"""Build the Book Format V2 benchmark: eight mixed-subject books at both trims.
+"""Build the Book Format V2 benchmark: nine mixed-subject books at both trims.
 
 Every stage of the engine work is checked against the same books.  The
 script goes through the real Studio path in a temporary library:
@@ -46,17 +46,20 @@ from workbook_studio.block_quality import MIN_FILL  # noqa: E402
 from workbook_studio.format_v2_design import tokens  # noqa: E402
 from workbook_studio.format_v2_runtime import FormatV2Book  # noqa: E402
 from workbook_studio.guided_manager import GuidedManager  # noqa: E402
+from workbook_studio.classic_blocks import _fixture, classic_package, problems  # noqa: E402
 from workbook_studio.starter_blocks import starter_blocks  # noqa: E402
 
 TRIMS = ("6x9", "8.5x11")
 SAMPLE_PAGES = (2, 3, 5, 6, 7, 8)       # physical pages drawn on each sheet (1-based)
 
 
-PACKAGES = starter_blocks()
+CLASSIC_USED = ("maze-path", "odd-one-out", "mini-sudoku", "what-comes-next",
+                "analogy-pairs", "code-breaker")
+PACKAGES = starter_blocks() + [classic_package(block_id) for block_id in CLASSIC_USED]
 PACKAGE_UNITS = {"one_fifth": 3, "one_third": 5, "full": 15}
 
 
-# --- eight books ----------------------------------------------------------------------
+# --- nine books -----------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Book:
@@ -250,6 +253,16 @@ def _algebra(block: str, page: int, slot: int) -> dict:
             "question": "Explain the steps you use to solve 3x + 7 = 22."}
 
 
+def _classic(block: str, page: int, slot: int) -> dict:
+    """Fresh, answerable content from the classic engine's own sample writer."""
+    classic_id = block.removeprefix("classic-")
+    for seed in range(page * 11 + slot, page * 11 + slot + 60):
+        data = _fixture(classic_id, seed)
+        if not problems(classic_id, data):
+            return data
+    raise ValueError(f"no sample content for {classic_id}")
+
+
 BOOKS = [
     Book("cvc-phonics", "CVC Word Builders", "Ages 4-6", "4-6", "card",
          (("Short A Sounds", "sound-boxes"), ("Missing Letters", "missing-letter"),
@@ -286,6 +299,11 @@ BOOKS = [
           ("True or False", "true-or-false"), ("More Tables", "fact-table"),
           ("Explain Your Steps", "short-answer"), ("Equation Stories", "word-problem")),
          _algebra),
+    Book("logic-puzzles", "Puzzle Power", "Grade 2", "7-9", "card",
+         (("Maze Runner", "classic-maze-path"), ("Odd One Out", "classic-odd-one-out"),
+          ("Sudoku Starters", "classic-mini-sudoku"), ("What Comes Next", "classic-what-comes-next"),
+          ("Word Analogies", "classic-analogy-pairs"), ("Secret Codes", "classic-code-breaker")),
+         _classic),
 ]
 
 
@@ -319,9 +337,10 @@ def _format_spec(book: Book, packages: dict) -> dict:
     return {
         "schema_version": 2, "description": f"Benchmark format: {book.title}.",
         "supported_trims": list(TRIMS), "assets": [],
+        # A format needs one icon at least; classic blocks carry their own.
         "icons": sorted(({"id": icon, "version": 1} for icon in {
-            ref["id"] for block in used for ref in packages[block]["assets"]["icons"]}),
-            key=lambda ref: ref["id"]),
+            ref["id"] for block in used for ref in packages[block]["assets"]["icons"]}
+            or {"star"}), key=lambda ref: ref["id"]),
         "pictures": [],
         "fonts": {"body": {"id": BUILTIN_FONT_REF[0], "version": BUILTIN_FONT_REF[1]},
                   "heading": {"id": BUILTIN_FONT_REF[0], "version": BUILTIN_FONT_REF[1]}},

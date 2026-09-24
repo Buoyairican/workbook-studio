@@ -226,6 +226,39 @@ STARTER_BLOCKS: list[dict] = [
         icon="repeat", prompt="Two number or word patterns, each ending in ___, and their "
                               "answers.",
         answer={"type": "join", "field": "answers", "separator": "; "}),
+    _package(
+        "tell-the-time", "Tell the Time", "one_third", "telling time",
+        {"clocks": _array({"type": "object", "additionalProperties": False,
+                           "required": ["hour", "minute"],
+                           "properties": {"hour": _integer(1, 12), "minute": _integer(0, 59)}},
+                          2, 3),
+         "answers": _array(_text(5, 4), 2, 3)},
+        {"type": "repeat", "source": "clocks", "columns": 3, "style": {"gap": "md"},
+         "template": {"type": "stack", "style": {"gap": "sm", "align": "center"}, "children": [
+             {"type": "clock_face", "hour_source": "$item.hour",
+              "minute_source": "$item.minute", "hands": True},
+             {"type": "answer_box", "size": "sm"}]}},
+        ({"clocks": [{"hour": 1, "minute": 0}, {"hour": 2, "minute": 0}],
+          "answers": ["1:00", "2:00"]},
+         {"clocks": [{"hour": 3, "minute": 0}, {"hour": 7, "minute": 30},
+                     {"hour": 10, "minute": 15}], "answers": ["3:00", "7:30", "10:15"]},
+         {"clocks": [{"hour": 12, "minute": 45}, {"hour": 11, "minute": 55},
+                     {"hour": 9, "minute": 5}], "answers": ["12:45", "11:55", "9:05"]}),
+        icon="clock", prompt="Two or three clock times (hour 1-12, minute 0-59, usually "
+                             "o'clock, half past or quarter times) and each time written "
+                             "as h:mm, in the same order.",
+        answer={"type": "join", "field": "answers", "separator": ", "}),
+    _package(
+        "ten-frame-count", "Ten Frame Count", "one_third", "counting to 10",
+        {"counts": _array(_integer(0, 10), 2, 2)},
+        {"type": "repeat", "source": "counts", "columns": 2, "style": {"gap": "md"},
+         "template": {"type": "stack", "style": {"gap": "sm", "align": "center"}, "children": [
+             {"type": "ten_frame", "count_source": "$item"},
+             {"type": "answer_box", "size": "sm"}]}},
+        ({"counts": [1, 2]}, {"counts": [4, 7]}, {"counts": [9, 10]}),
+        icon="star", prompt="Two numbers from 0 to 10 to show on ten frames; the "
+                            "child writes each number.",
+        answer={"type": "join", "field": "counts", "separator": ", "}),
     # --- grammar and writing ---------------------------------------------------------------
     _package(
         "word-sort", "Word Sort", "one_third", "grammar, phonics or science vocabulary",

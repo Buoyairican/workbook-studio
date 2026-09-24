@@ -41,8 +41,9 @@ def test_every_starter_block_is_a_valid_package_with_a_shell():
             stack.extend(node.get("children", []))
             stack.extend([node["template"]] if "template" in node else [])
     # The pack exercises every component except picture_card, which needs a
-    # picture the user uploads (tested below).
-    assert COMPONENT_TYPES - {"picture_card"} <= used
+    # picture the user uploads (tested below), and classic_block, which only
+    # Studio's classic packages use (tests/test_component_kit.py).
+    assert COMPONENT_TYPES - {"picture_card", "classic_block"} <= used
 
 
 def test_picture_card_uses_an_exact_declared_picture():

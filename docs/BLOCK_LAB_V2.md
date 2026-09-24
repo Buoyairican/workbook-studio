@@ -242,7 +242,7 @@ fails the print test instead of printing cut off.
 
 ## Starter blocks
 
-**Studio Library → Blocks → Add starter blocks** adds 26 ready-made
+**Studio Library → Blocks → Add starter blocks** adds 28 ready-made
 activities: Word and Line, Sound Boxes, Trace and Write, Letter Trace, Missing Letter, Choice Question, Rhyme Match, Count and Write, Problem Grid, Number Line Hop, Fact Table, Place Value, Word Problem, Compare Numbers, What Comes Next, Word Sort, Fill the Blank, Short Answer, Writing Prompt, Reading Passage, Vocabulary Match, Put It in Order, True or False, Draw and Write, Compare and Contrast. Each one goes through the same validation and
 every-age print test as a pasted package, and an ID you already have is left
 unchanged. Early-literacy starters fit ages 4-6 (most also 7-9); Long Reading
@@ -280,9 +280,25 @@ rules:
 The same outline always gives the same plan for a book. A complete plan written
 by the model may not repeat one page layout more than three pages in a row.
 
+## Classic blocks
+
+**Add classic blocks** adds the original engine's activities (mazes, mini
+sudoku, logic grids, word search, coding puzzles, counting, spinners and more)
+as ordinary Book Format blocks named `classic-...`. Each is drawn and checked
+by the original engine's own code, sized for the reader's age with the
+format's fonts, and print-tested like any other block. 59 of the 62 classic
+activities fit the current design. See `docs/COMPONENT_KIT.md`.
+
+## New components
+
+Components are added only through the Component Kit (`docs/COMPONENT_KIT.md`),
+never by pasting AI output: an existing component's printed output never
+changes, and each new one needs validation, escaping, a snapshot and a passing
+print proof.
+
 ## Benchmark
 
-`python -B scripts/benchmark_formats.py run` builds eight sample books from the starter blocks (phonics,
+`python -B scripts/benchmark_formats.py run` builds nine sample books from the starter and classic blocks (phonics,
 early skills, addition, grammar, reading, fractions, science, algebra) for all
 four reader ages at both page sizes through the real Block Lab and Book Format
 tests, then writes PDFs, page sheets and a report to `output/benchmark/`.

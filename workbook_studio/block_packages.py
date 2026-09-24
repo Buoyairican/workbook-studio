@@ -26,6 +26,7 @@ from jsonschema import Draft202012Validator
 from kidsbook import config as C
 
 from . import block_components as components
+from . import classic_blocks as classic
 from .extension_blocks import BlockDefinition
 from .format_v2_design import AGE_BANDS, DEFAULT_AGE_BAND, tokens as design_tokens
 
@@ -217,6 +218,11 @@ def _validate_content_schema(schema: Any, path: str, problems: _Problems, depth:
         problems.add("schema.depth", path, "Content schemas may be nested at most 6 levels.")
         return
     value_type = schema.get("type")
+    if not isinstance(value_type, str):
+        # e.g. ["string", "null"]: report it instead of failing on an unhashable key.
+        problems.add("schema.type", f"{path}.type",
+                     "Use one explicit type: object, array, string, integer, number, or boolean.")
+        return
     allowed_by_type = {
         "object": {"type", "properties", "required", "additionalProperties"},
         "array": {"type", "items", "minItems", "maxItems"},
@@ -626,6 +632,17 @@ def _validate_shell(data: dict[str, Any], schema: dict[str, Any], icons: set[str
                      f"Icon '{shell.get('icon')}' is not declared in assets.icons.")
 
 
+def _classic_problems(package: Mapping[str, Any], content: Any,
+                      base_path: str) -> list[PackageDiagnostic]:
+    """The classic engine's own schema and answerability checks, if classic."""
+    layout = package.get("layout")
+    if (not isinstance(layout, dict) or layout.get("type") != "classic_block"
+            or layout.get("block") not in classic.CLASSIC_IDS or not isinstance(content, dict)):
+        return []
+    return [PackageDiagnostic("content.classic", base_path, message)
+            for message in classic.problems(layout["block"], content)]
+
+
 def _field_schema(schema: dict[str, Any], field: Any) -> dict[str, Any] | None:
     return _resolve_schema(schema, field) if isinstance(field, str) else None
 
@@ -645,10 +662,12 @@ def _validate_rules(value: Any, schema: dict[str, Any], problems: _Problems) -> 
             "join": ({"type", "field", "separator"}, {"type", "field", "separator"}),
             "indexed_choice": ({"type", "choices_field", "index_field"},
                                {"type", "choices_field", "index_field"}),
+            "classic": ({"type"}, {"type"}),
         }
         if answer_type not in fields:
             problems.add("rules.answer_type", "$.rules.answer.type",
-                         "Answer type must be open_response, field, join, or indexed_choice.")
+                         "Answer type must be open_response, field, join, indexed_choice, "
+                         "or classic.")
         else:
             _exact_fields(answer, fields[answer_type][0], "$.rules.answer", problems,
                           required=fields[answer_type][1])
@@ -1000,6 +1019,10 @@ def _render_node(node: dict[str, Any], data: dict[str, Any], icon_renderer: Icon
     if extra_classes and id(node) in extra_classes:
         classes = f"{classes} {' '.join(extra_classes[id(node)])}"
     class_attr = html.escape(classes, quote=True)
+    if kind == "classic_block":
+        # Trusted classic renderer: it escapes every value itself.
+        return classic.render(node["block"], classic.unescape(data) if dynamic_is_escaped
+                              else data)
     if kind in components.COMPONENT_TYPES:
         def text(value: Any) -> str:
             rendered = _render_value(value)
@@ -1198,6 +1221,11 @@ _PACKAGE_CSS_R2 = (
 )
 
 
+# Separates the shared stylesheets inside one package's CSS so a book can
+# print each shared stylesheet once however many packages use it.
+CSS_CHUNK = "\n/* wbp-shared-css */\n"
+
+
 def package_css(layout_revision: int = 1) -> str:
     """Trusted stylesheet for packages rendered with one layout revision.
 
@@ -1246,6 +1274,7 @@ class WorkbookBlockPackage:
             diagnostics.append(PackageDiagnostic("content.schema", f"${suffix}", error.message))
         if not diagnostics:
             diagnostics.extend(_semantic_problems(package["rules"], content, "$"))
+            diagnostics.extend(_classic_problems(package, content, "$"))
         if diagnostics:
             raise BlockPackageValidationError(diagnostics)
         return content
@@ -1264,8 +1293,11 @@ class WorkbookBlockPackage:
 
     def answer(self, payload: str | Mapping[str, Any]) -> str:
         content = self.validate_content(payload)
-        answer = self.manifest()["rules"]["answer"]
+        package = self.manifest()
+        answer = package["rules"]["answer"]
         kind = answer["type"]
+        if kind == "classic":
+            return classic.answer(package["layout"]["block"], content)
         if kind == "open_response":
             return answer["text"]
         if kind == "field":
@@ -1301,7 +1333,8 @@ class WorkbookBlockPackage:
             raise ValueError("a picture renderer is required for this package")
 
         def semantic_validator(data: dict[str, Any]) -> None:
-            diagnostics = _semantic_problems(package["rules"], data, "$")
+            diagnostics = (_semantic_problems(package["rules"], data, "$")
+                           + _classic_problems(package, data, "$"))
             if diagnostics:
                 raise ValueError(diagnostics[0].message)
 
@@ -1315,6 +1348,8 @@ class WorkbookBlockPackage:
 
         def answer(data: dict[str, Any]) -> str:
             spec = package["rules"]["answer"]
+            if spec["type"] == "classic":
+                return classic.answer(package["layout"]["block"], classic.unescape(data))
             if spec["type"] == "open_response":
                 return spec["text"]
             if spec["type"] == "field":
@@ -1351,9 +1386,12 @@ class WorkbookBlockPackage:
             answer=answer,
             # Component styles are added only for packages that use them, so
             # revision-1 pages of older packages keep their exact stylesheet.
-            css=package_css(layout_revision) + (
-                f"\n{components.COMPONENT_CSS}"
-                if components.uses_components(package["layout"]) else ""),
+            css=CSS_CHUNK.join(
+                [package_css(layout_revision)]
+                + ([components.COMPONENT_CSS]
+                   if components.uses_components(package["layout"]) else [])
+                + ([classic.stylesheet()]
+                   if package["layout"].get("type") == "classic_block" else [])),
             mock_factory=mock,
             configuration_digest=self.fingerprint,
         )
@@ -1396,8 +1434,20 @@ def validate_block_package(
     _validate_layout(data.get("layout"), "$.layout", schema, problems,
                      icons, pictures, fonts, [0])
     _validate_shell(data, schema, icons, problems)
+    layout = data.get("layout")
+    classic_layout = isinstance(layout, dict) and layout.get("type") == "classic_block"
+    classic_answer = (isinstance(data.get("rules"), dict)
+                      and isinstance(data["rules"].get("answer"), dict)
+                      and data["rules"]["answer"].get("type") == "classic")
+    if classic_layout != classic_answer:
+        problems.add("rules.classic", "$.rules.answer.type",
+                     "A classic_block layout and the classic answer type go together.")
     _validate_rules(data.get("rules"), schema, problems)
     _validate_fixtures(data.get("fixtures"), schema, data.get("rules"), problems)
+    if not problems.items and isinstance(data.get("fixtures"), dict):
+        for name in ("minimum", "normal", "maximum"):
+            problems.items.extend(_classic_problems(data, data["fixtures"].get(name),
+                                                    f"$.fixtures.{name}"))
     problems.raise_if_any()
 
     canonical = _canonical(data)

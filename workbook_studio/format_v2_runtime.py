@@ -30,7 +30,7 @@ from kidsbook import icons as builtin_icons
 from kidsbook.copytext import REVIEW_SENTENCE, copyright_paragraphs
 from kidsbook.fit import browser
 
-from .block_packages import WorkbookBlockPackage, layout_grows
+from .block_packages import CSS_CHUNK, WorkbookBlockPackage, layout_grows
 from .build import BuildReadiness, BuildResult
 from . import format_v2_layout as layout
 from . import format_v2_planner as planner
@@ -281,6 +281,10 @@ class FormatV2Runtime(StructuredRuntime):
         ).encode("utf-8"))
         digest.update(Path(__file__).read_bytes())
         digest.update(Path(layout.__file__).read_bytes())
+        # Code that draws or sizes blocks is part of what a proved book prints.
+        for module in ("block_components.py", "format_v2_design.py", "format_v2_planner.py",
+                       "classic_blocks.py"):
+            digest.update((Path(layout.__file__).parent / module).read_bytes())
         return digest.hexdigest()
 
     def validate_spec(self, spec) -> None:
@@ -864,6 +868,9 @@ class FormatV2Runtime(StructuredRuntime):
                                     '<div class="page-inner">' + sprite, 1)
 
         sizes = design_tokens(self.age_band, trim_name)
+        # Packages that share a stylesheet (every classic block, say) print it once.
+        block_css = "\n".join(dict.fromkeys(
+            chunk for item in self.blocks._definitions for chunk in item.css.split(CSS_CHUNK)))
         band = layout.header_band_in(trim_name, self.layout_revision, self.age_band)
         grid_width, grid_height = layout.slot_grid_in(
             trim_name, self.layout_revision, self.age_band)
@@ -928,7 +935,7 @@ class FormatV2Runtime(StructuredRuntime):
         .format-units-4 {{grid-row:span 4}} .format-units-6 {{grid-row:span 6}}
         .format-units-7 {{grid-row:span 7}} .format-units-15 {{grid-row:span 15}}
         .format-slot > section {{height:100%;min-height:0}}
-        {self.blocks.css}
+        {block_css}
         {extra_css}
         """
         return (

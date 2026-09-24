@@ -33,12 +33,17 @@ COMPONENT_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "answer_box": ({"label", "size"}, {"size"}),
     "draw_box": ({"label"}, set()),
     "number_line": ({"start", "end", "step", "labels"}, {"start", "end", "step", "labels"}),
+    "classic_block": ({"block"}, {"block"}),
+    "clock_face": ({"hour_source", "minute_source", "hands"},
+                   {"hour_source", "minute_source", "hands"}),
+    "ten_frame": ({"count_source"}, {"count_source"}),
 }
 COMPONENT_TYPES = frozenset(COMPONENT_FIELDS)
 
 # Components that print something the child reads; the rest are answer space.
 _PRINTS = frozenset({"word_bank", "picture_card", "sort_columns", "match_columns",
-                     "sentence_frame", "count_group", "table", "number_line"})
+                     "sentence_frame", "count_group", "table", "number_line", "classic_block",
+                     "clock_face", "ten_frame"})
 # Components that take a slot's spare height.
 GROWING = frozenset({"draw_box", "sort_columns", "match_columns"})
 
@@ -69,6 +74,15 @@ COMPONENT_HELP = {
     "draw_box": "{type, label?}: a dashed drawing area that takes the slot's spare height.",
     "number_line": "{type, start, end, step, labels}: literal whole numbers, at most 21 "
                    "ticks; labels is all, ends, or none.",
+    "clock_face": "{type, hour_source, minute_source, hands}: an analog clock with 1-12 and "
+                  "minute ticks. hour_source (integer 1-12) and minute_source (integer 0-59) "
+                  "name content fields; hands true draws the time to read, false leaves the "
+                  "hands for the child to draw.",
+    "ten_frame": "{type, count_source}: a 2 x 5 ten frame (two frames above 10) with that "
+                 "many filled counters; count_source names an integer field, 0 to 20.",
+    "classic_block": "{type, block}: one of the original engine's classic activities, drawn "
+                     "and checked by its trusted code. Only Studio's classic packages use it: "
+                     "it must be the whole layout and its content schema is the classic one.",
 }
 
 _BLANK = re.compile(r"_{3,}")
@@ -209,6 +223,33 @@ def validate(node: dict, path: str, ctx: _Context) -> None:
     elif kind == "draw_box":
         if "label" in node and (not isinstance(node["label"], str) or len(node["label"]) > 30):
             ctx.add("component.label", f"{path}.label", "label must be text of at most 30 characters.")
+    elif kind == "clock_face":
+        for name, low, high in (("hour_source", 1, 12), ("minute_source", 0, 59)):
+            schema = _field(ctx, node, name, path, {"integer"}, f"{name} must name an integer field.")
+            if schema is not None and (not isinstance(schema.get("minimum"), int)
+                                       or not isinstance(schema.get("maximum"), int)
+                                       or schema["minimum"] < low or schema["maximum"] > high):
+                ctx.add("component.clock_range", f"{path}.{name}",
+                        f"{name} must allow only {low} to {high}.")
+        if type(node.get("hands")) is not bool:
+            ctx.add("component.hands", f"{path}.hands", "hands must be true or false.")
+    elif kind == "ten_frame":
+        schema = _field(ctx, node, "count_source", path, {"integer"},
+                        "count_source must name an integer field.")
+        if schema is not None and (not isinstance(schema.get("minimum"), int)
+                                   or not isinstance(schema.get("maximum"), int)
+                                   or schema["minimum"] < 0 or schema["maximum"] > 20):
+            ctx.add("component.count_range", f"{path}.count_source",
+                    "The count field needs minimum 0 or more and maximum 20 or less.")
+    elif kind == "classic_block":
+        from .classic_blocks import CLASSIC_IDS
+
+        if node.get("block") not in CLASSIC_IDS:
+            ctx.add("component.classic", f"{path}.block",
+                    f"'{node.get('block')}' is not a classic block.")
+        if path != "$.layout":
+            ctx.add("component.classic_root", path,
+                    "classic_block must be the whole layout, not part of one.")
     elif kind == "number_line":
         values = [node.get(name) for name in ("start", "end", "step")]
         if any(type(value) is not int or abs(value) > 10_000 for value in values):
@@ -314,6 +355,19 @@ def render(node: dict, classes: str, lookup: Lookup, text: Text,
         label = (f'<span class="wbp-answer-label">{html.escape(node["label"])}</span>'
                  if node.get("label") else "")
         return f'<div class="{attr}">{label}</div>'
+    if kind == "clock_face":
+        return _clock(attr, int(lookup(node["hour_source"])), int(lookup(node["minute_source"])),
+                      node["hands"])
+    if kind == "ten_frame":
+        count = max(0, min(20, int(lookup(node["count_source"]))))
+        frames = []
+        for frame in range(2 if count > 10 else 1):
+            filled = max(0, min(10, count - frame * 10))
+            cells = "".join(f'<span class="wbp-ten-cell">{"<i></i>" if cell < filled else ""}</span>'
+                            for cell in range(10))
+            frames.append(f'<div class="wbp-ten-grid">{cells}</div>')
+        return (f'<div class="{attr}" role="img" aria-label="Ten frame showing {count}">'
+                f'{"".join(frames)}</div>')
     # number_line
     start, end, step, labels = node["start"], node["end"], node["step"], node["labels"]
     values = list(range(start, end + 1, step))
@@ -392,8 +446,50 @@ COMPONENT_CSS = """
 .wbp-tick { width:0; display:flex; flex-direction:column; align-items:center; }
 .wbp-tick i { display:block; width:0; height:8pt; margin-top:-4.75pt; border-left:1.5pt solid currentColor; }
 .wbp-tick b { font-weight:400; white-space:nowrap; margin-top:2pt; }
+.wbp-clock-face { display:block; flex:none; align-self:center; width:var(--fv2-picture-lg,96pt);
+  height:var(--fv2-picture-lg,96pt); }
+.wbp-clock-rim { fill:none; stroke:currentColor; stroke-width:2.5; }
+.wbp-clock-tick { stroke:currentColor; stroke-width:.8; } .wbp-clock-hour-tick { stroke-width:2; }
+.wbp-clock-number { font-size:11px; font-weight:700; text-anchor:middle; dominant-baseline:central;
+  fill:currentColor; }
+.wbp-clock-hour { stroke:currentColor; stroke-width:4; stroke-linecap:round; }
+.wbp-clock-minute { stroke:currentColor; stroke-width:2.5; stroke-linecap:round; }
+.wbp-clock-hub { fill:currentColor; }
+.wbp-ten-frame { display:flex; flex-direction:column; align-items:center; gap:var(--fv2-space-sm,6pt); }
+.wbp-ten-grid { display:grid; grid-template-columns:repeat(5,calc(var(--fv2-cell,28pt) * .85));
+  grid-auto-rows:calc(var(--fv2-cell,28pt) * .85); border:1.5pt solid currentColor; }
+.wbp-ten-cell { display:flex; align-items:center; justify-content:center; border:.75pt solid currentColor; }
+.wbp-ten-cell i { display:block; width:70%; height:70%; border-radius:50%; background:currentColor; }
 .fv2-r2 .wbp-slot-body > .wbp-grow.wbp-draw-box,.fv2-r2 .wbp-stack > .wbp-grow.wbp-draw-box { flex:1 1 auto; }
 """.strip()
+
+
+def _clock(attr: str, hour: int, minute: int, hands: bool) -> str:
+    """A 100 x 100 analog clock face; every coordinate is computed by Studio."""
+    import math
+
+    parts = ['<circle cx="50" cy="50" r="47" class="wbp-clock-rim"/>']
+    for tick in range(60):
+        angle = math.radians(tick * 6)
+        inner = 41 if tick % 5 == 0 else 44
+        parts.append(
+            f'<line x1="{50 + inner * math.sin(angle):.2f}" y1="{50 - inner * math.cos(angle):.2f}" '
+            f'x2="{50 + 46 * math.sin(angle):.2f}" y2="{50 - 46 * math.cos(angle):.2f}" '
+            f'class="wbp-clock-tick{" wbp-clock-hour-tick" if tick % 5 == 0 else ""}"/>')
+    for number in range(1, 13):
+        angle = math.radians(number * 30)
+        parts.append(f'<text x="{50 + 33 * math.sin(angle):.2f}" y="{50 - 33 * math.cos(angle):.2f}" '
+                     f'class="wbp-clock-number">{number}</text>')
+    if hands:
+        for length, angle, name in (
+                (22, (hour % 12 + minute / 60) * 30, "hour"), (34, minute * 6, "minute")):
+            radians = math.radians(angle)
+            parts.append(f'<line x1="50" y1="50" x2="{50 + length * math.sin(radians):.2f}" '
+                         f'y2="{50 - length * math.cos(radians):.2f}" class="wbp-clock-{name}"/>')
+    parts.append('<circle cx="50" cy="50" r="2.5" class="wbp-clock-hub"/>')
+    label = f"Clock showing {hour}:{minute:02d}" if hands else "Clock with no hands"
+    return (f'<svg class="{attr}" viewBox="0 0 100 100" role="img" aria-label="{label}">'
+            f'{"".join(parts)}</svg>')
 
 
 def uses_components(layout: Mapping[str, Any]) -> bool:
