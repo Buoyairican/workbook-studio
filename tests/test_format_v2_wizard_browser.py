@@ -1,4 +1,4 @@
-"""The Book Format V2 wizard gates resources and posts one closed manifest."""
+"""The Book Format V2 wizard: blocks first, their resources ticked for you, one closed manifest."""
 from __future__ import annotations
 
 import json
@@ -75,7 +75,7 @@ def _route_library(page, catalog, posts, uploads=None):
     page.route("**/api/library**", handler)
 
 
-def test_v2_wizard_requires_resources_then_posts_closed_dynamic_format(tmp_path):
+def test_v2_wizard_selects_block_resources_then_posts_closed_dynamic_format(tmp_path):
     posts = []
     with running_app(tmp_path / "books") as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -92,18 +92,19 @@ def test_v2_wizard_requires_resources_then_posts_closed_dynamic_format(tmp_path)
             page.locator("#format-description").fill("A varied CVC workbook.")
             page.locator("#format-v2-next").click()
 
-            # The resource gate refuses to reveal/use blocks until its resources are exact.
+            # Blocks come first; the error appears next to the Continue button.
             page.locator("#format-v2-next").click()
-            page.locator("#library-error").wait_for()
-            assert "both a body font" in page.locator("#library-error").inner_text()
-            page.locator('[data-format-icon=""]').check()
-            page.locator('[data-format-picture=""]').check()
-            page.locator("#format-body-font").select_option("atkinson@1")
-            page.locator("#format-heading-font").select_option("atkinson@1")
-            page.locator("#format-v2-next").click()
-
+            page.locator(".inline-message").wait_for()
+            assert "at least one block" in page.locator(".inline-message").inner_text()
             page.locator('[data-format-block=""]').check()
             assert "5 of 15 page units" in page.locator(".format-wizard").inner_text()
+            page.locator("#format-v2-next").click()
+
+            # Resources arrive with everything the block needs already ticked.
+            assert page.locator('[data-format-icon=""]').is_checked()
+            assert page.locator('[data-format-picture=""]').is_checked()
+            assert "needed by Picture Sound" in page.locator(".format-wizard").inner_text()
+            assert page.locator("#format-body-font").input_value() == "atkinson@1"
             page.locator("#format-v2-next").click()
             page.locator("#format-v2-next").click()  # trusted dynamic title
             page.locator('[name="format-progression-mode"][value="easy-to-hard"]').check()
@@ -149,9 +150,10 @@ def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
             page.locator("#format-description").fill("CVC pages with my own first page.")
             page.locator('[data-format-trim][value="8.5x11"]').uncheck()
             page.locator("#format-v2-next").click()
+            page.locator('[data-format-block=""]').check()
+            page.locator("#format-v2-next").click()
 
-            page.locator('[data-format-icon=""]').check()
-            page.locator('[data-format-picture=""]').check()
+            assert page.locator('[data-format-icon=""]').is_checked()
             page.locator("#format-font-id").fill("friendly-font")
             page.locator("#format-font-label").fill("Friendly Font")
             page.locator("#format-font-file").set_input_files({
@@ -160,8 +162,6 @@ def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
             page.locator("#format-upload-font").click()
             page.locator("#format-body-font").select_option("friendly-font@1")
             page.locator("#format-heading-font").select_option("friendly-font@1")
-            page.locator("#format-v2-next").click()
-            page.locator('[data-format-block=""]').check()
             page.locator("#format-v2-next").click()
 
             page.locator('[name="format-title-mode"][value="pdf"]').check()
@@ -190,7 +190,7 @@ def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
             browser.close()
 
 
-def test_format_block_step_names_each_missing_exact_resource(tmp_path):
+def test_resources_step_names_each_missing_exact_resource(tmp_path):
     posts = []
     with running_app(tmp_path / "books") as base, sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -206,20 +206,26 @@ def test_format_block_step_names_each_missing_exact_resource(tmp_path):
                 "Browser fixture for exact block dependency guidance.",
             )
             page.locator("#format-v2-next").click()
-
-            # Fonts are required to leave Resources. Deliberately omit the
-            # icon and picture required by Picture Sound.
-            page.locator("#format-body-font").select_option("atkinson@1")
-            page.locator("#format-heading-font").select_option("atkinson@1")
+            # Searching (and pressing Enter) never loses a tick or reloads Studio.
+            search = page.locator("#format-block-search")
+            search.fill("picture")
+            search.press("Enter")
+            page.locator('[data-format-block=""]').check()
+            search.fill("nothing matches this")
+            search.fill("")
+            assert page.locator('[data-format-block=""]').is_checked()
+            assert "Selected (1): Picture Sound" in page.locator("[data-choice-summary]").inner_text()
             page.locator("#format-v2-next").click()
 
-            assert page.locator('[data-format-block=""]').count() == 0
-            unavailable = page.locator(".format-unavailable")
-            assert unavailable.count() == 1
-            text = unavailable.inner_text()
+            # Deliberately untick what Picture Sound needs.
+            page.locator('[data-format-icon=""]').uncheck()
+            page.locator('[data-format-picture=""]').uncheck()
+            page.locator("#format-v2-next").click()
+            message = page.locator(".inline-message")
+            message.wait_for()
+            text = message.inner_text()
             assert "Picture Sound" in text
             assert "icon Apple (apple@2)" in text
             assert "picture CVC Cat (cvc-cat@1)" in text
-            assert "Create a V2 block" not in page.locator("#main").inner_text()
         finally:
             browser.close()

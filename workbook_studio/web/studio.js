@@ -9,7 +9,8 @@ const state = {
   libraryImageTab: 'icons', libraryBulkIcons: [], libraryBulkPictures: [],
   blockLabPrompt: '', blockLabPackage: '',
   formatV2Wizard: {step:1, draft:null},
-  activity: [], activityTimer: null, librarySearch: {}
+  activity: [], activityTimer: null, librarySearch: {},
+  iconMaker: {name:'', subject:'', prompt:'', svg:''}
 };
 const draftKey = (name, batch=state.batch) => `studio-draft-${state.current?.id}-${name}-${name === 'content' ? batch : 0}`;
 const repairDraftKey = (projectId, batch, sha256) => `studio-repair-draft-${projectId}-${batch}-${sha256}`;
@@ -50,7 +51,9 @@ async function api(path, options={}) {
   if (!response.ok) {
     const error = data.error || {};
     if (error.code === 'library_task_running') setTimeout(refreshActivity, 0);
-    const detail = Array.isArray(error.details) ? error.details.filter(Boolean).join('\n') : '';
+    const headline = error.message || data.detail || '';
+    // The server often repeats the reason in the details; show each line once.
+    const detail = Array.isArray(error.details) ? [...new Set(error.details.filter(Boolean))].filter((line) => !headline.includes(line)).join('\n') : '';
     const failure = new Error((error.message || data.detail || 'Something went wrong.') + (detail ? '\n' + detail : ''));
     failure.status = response.status; failure.code = error.code;
     throw failure;
@@ -396,6 +399,7 @@ function showError(name, message) {
   if (name === 'build') state.buildNotice = message;
   const element = $('#error-' + name); if (!element) return;
   element.textContent = message; element.classList.remove('hidden');
+  element.scrollIntoView({block:'nearest', behavior:'smooth'});
   if (name === 'build' || !$('#answer-' + name)?.value.trim()) return;
   const button = document.createElement('button'); button.type = 'button';
   button.className = 'button button-small'; button.style.marginTop = '10px';
@@ -727,6 +731,73 @@ function assetNameFromFile(filename) {
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(' ');
 }
 const iconNameFromFile = assetNameFromFile;
+const ICON_RULES = `Rules (Studio refuses the icon otherwise):
+- Start exactly with: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+- Use only these elements: g, path, circle, ellipse, rect, line, polyline, polygon.
+- Never use: text, style, script, image, use, defs, title, desc, gradients, filters, masks, clip paths, transform, id or class.
+- Colours: only none, currentColor, black, white or a #hex colour. Prefer currentColor for every line.
+- Keep every coordinate between 0 and 24, and use at most 40 shapes.
+- Simple, bold outlines a child recognises at 1 cm, in the style of Lucide icons. No background, frame or shadow.`;
+function iconMakerPrompt(name, subject) {
+  return `Draw a simple black line icon for a children's printed workbook.\nIcon: ${name}\nIt should show: ${subject}\n\nReturn ONLY the SVG code in one code block, with no other text.\n\n${ICON_RULES}`;
+}
+function iconMakerCorrection(problem) {
+  return `Studio could not use your SVG icon. Fix this and return ONLY the corrected SVG code in one code block, with no other text.\n\nProblem found by Studio:\n${problem}\n\n${ICON_RULES}\n\nYour previous SVG:\n${state.iconMaker.svg}`;
+}
+function iconMakerEditor() {
+  const maker = state.iconMaker;
+  return `<section class="library-bulk icon-maker"><span class="eyebrow">NO SVG FILE? MAKE ONE WITH CHATGPT</span><h3>Make an icon with ChatGPT</h3>
+    <p>Describe the icon, copy the instructions into ChatGPT, then paste the SVG code it returns. Studio checks it and adds it like an uploaded file.</p>
+    <div class="form-grid"><label class="field">Icon name<input id="icon-maker-name" value="${safe(maker.name)}" placeholder="Pencil Sharpener" maxlength="60"><small>Use a name that is not already a built-in icon (search the list first).</small></label><label class="field">What should it show?<input id="icon-maker-subject" value="${safe(maker.subject)}" placeholder="a small pencil sharpener seen from the side"></label></div>
+    <div class="button-row"><button class="button" id="icon-maker-prompt" type="button">Create instructions for ChatGPT</button></div>
+    <div class="${maker.prompt ? '' : 'hidden'}" id="icon-maker-prompt-panel"><label class="field field-wide">Instructions for ChatGPT<textarea id="icon-maker-prompt-text" class="code-area" rows="8" readonly>${safe(maker.prompt)}</textarea></label><div class="button-row"><button class="button button-small" id="icon-maker-copy" type="button">Copy instructions</button><a class="button button-small button-link" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT ↗</a></div></div>
+    <label class="field field-wide">Paste the SVG code ChatGPT returns<textarea id="icon-maker-svg" class="code-area" rows="6" placeholder="&lt;svg xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 24 24&quot; …&gt;…&lt;/svg&gt;">${safe(maker.svg)}</textarea></label>
+    <div class="button-row"><button class="button button-primary" id="icon-maker-add" type="button">Check and add icon</button></div>
+  </section>`;
+}
+function iconIdFromName(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+}
+function bindIconMaker() {
+  const maker = state.iconMaker;
+  $('#icon-maker-name')?.addEventListener('input', (event) => { maker.name = event.target.value; });
+  $('#icon-maker-subject')?.addEventListener('input', (event) => { maker.subject = event.target.value; });
+  $('#icon-maker-svg')?.addEventListener('input', (event) => { maker.svg = event.target.value; });
+  $('#icon-maker-prompt')?.addEventListener('click', () => {
+    if (!maker.name.trim() || !maker.subject.trim()) { libraryFailure('Enter the icon name and what it should show.'); return; }
+    maker.prompt = iconMakerPrompt(maker.name.trim(), maker.subject.trim());
+    $('#icon-maker-prompt-text').value = maker.prompt; $('#icon-maker-prompt-panel').classList.remove('hidden');
+    copyText(maker.prompt, 'Instructions copied. Paste them into ChatGPT.');
+  });
+  $('#icon-maker-copy')?.addEventListener('click', () => copyText(maker.prompt, 'Instructions copied. Paste them into ChatGPT.'));
+  $('#icon-maker-add')?.addEventListener('click', addIconFromMaker);
+}
+async function addIconFromMaker() {
+  const maker = state.iconMaker, id = iconIdFromName(maker.name);
+  // Accept the answer with or without ChatGPT's surrounding code fence.
+  const svg = maker.svg.trim().replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/, '').trim();
+  if (!/^[a-z]/.test(id)) { libraryFailure('Give the icon a name that starts with a letter, for example "Pencil Sharpener".'); return; }
+  if (!svg.startsWith('<svg')) { libraryFailure('Paste the SVG code from ChatGPT. It starts with <svg and ends with </svg>.'); return; }
+  const button = $('#icon-maker-add'); button.disabled = true; button.textContent = 'Checking the icon…';
+  try {
+    const result = await api('/api/library/icons/bulk', {method:'POST', body:JSON.stringify({
+      files:[{filename:`${id}.svg`, svg}], license:'LicenseRef-UserOwned', attribution:'', source:'Made with ChatGPT'
+    })});
+    const failed = result.failed || [];
+    if (failed.length) {
+      button.disabled = false; button.textContent = 'Check and add icon';
+      libraryFailure(failureLines(failed, 'This icon was not added:'));
+      return;
+    }
+    const added = (result.imported || [])[0];
+    state.iconMaker = {name:'', subject:'', prompt:'', svg:''};
+    librarySuccess(`${added?.label || maker.name} was added${added?.new_version ? ' as a new version' : ''}. Blocks can use it now.`);
+    await loadLibrary(); await loadDefinitions();
+  } catch (error) {
+    button.disabled = false; button.textContent = 'Check and add icon';
+    libraryFailure(error.message);
+  }
+}
 function bulkIconEditor() {
   const selected = state.libraryBulkIcons || [];
   return `<section class="library-bulk"><span class="eyebrow">FASTEST WAY</span><h3>Upload many icons</h3>
@@ -750,7 +821,7 @@ function bulkPictureEditor() {
 function blockLabEditor(spec={}) {
   const size = spec.schema_version === 2 ? spec.size : 'one_third';
   const goal = spec.schema_version === 2 ? spec.content_prompt : '';
-  return `<section class="starter-pack"><span class="eyebrow">READY-MADE</span><h3>Studio starter blocks</h3><p>Add 28 tested activities for grades 1-8: sound boxes, tracing, counting, ten frames, clocks, number lines, tables, word sorts, matching, fill-the-blank, reading, writing, and drawing. Each one runs the same print test at every reader age. Blocks you already have are not changed.</p><div class="button-row"><button class="button" id="block-starter-pack" type="button" data-task-key="starter-pack">Add starter blocks</button><button class="button" id="block-classic-pack" type="button" data-task-key="classic-pack">Add classic blocks</button></div><p>Classic blocks are the original engine's activities (mazes, sudoku, logic grids, coding puzzles, counting and more), redrawn at the reader's age and checked by the original engine.</p></section><section class="block-lab"><span class="eyebrow">RECOMMENDED</span><h3>Build any printable activity with AI</h3>
+  return `<section class="starter-pack"><span class="eyebrow">READY-MADE</span><h3>Studio starter blocks</h3><p>Add 28 tested activities for grades 1-8: sound boxes, tracing, counting, ten frames, clocks, number lines, tables, word sorts, matching, fill-the-blank, reading, writing, and drawing. Each one runs the same print test at every reader age. Blocks you already have are not changed.</p><div class="button-row"><button class="button" id="block-starter-pack" type="button" data-task-key="starter-pack">Add starter blocks</button><button class="button" id="block-classic-pack" type="button" data-task-key="classic-pack">Add classic blocks</button></div><p>Classic blocks are the original engine's activities (mazes, sudoku, logic grids, coding puzzles, counting and more), redrawn at the reader's age and checked by the original engine.</p></section><section class="block-lab"><span class="eyebrow">MAKE YOUR OWN</span><h3>Build a new activity with AI</h3><p class="block-lab-when">Use this when none of the starter or classic blocks does what you need.</p>
     <p>Describe the block. Studio creates exact instructions containing the page measurements, supported building pieces, fonts, and every available icon and workbook picture. No API is needed.</p>
     <div class="form-grid"><label class="field">Block size<select id="block-lab-size"><option value="one_fifth" ${size === 'one_fifth' ? 'selected' : ''}>Small · 1/5 page</option><option value="one_third" ${size === 'one_third' ? 'selected' : ''}>Medium · 1/3 page</option><option value="full" ${size === 'full' ? 'selected' : ''}>Full page</option></select></label><label class="field">Page sizes<input value="6×9 and 8.5×11 (both required)" disabled><small>Every reusable block is tested on both supported print sizes.</small></label><label class="field field-wide">What should the child do?<textarea id="block-lab-goal" rows="4" placeholder="Example: Show a face and ask the child to choose which feeling it expresses.">${safe(goal)}</textarea></label></div>
     <div class="button-row"><button class="button button-primary" id="block-lab-generate" type="button">Create instructions for ChatGPT</button></div>
@@ -820,13 +891,18 @@ function formatV2Options(records, selected, placeholder) {
     return `<option value="${safe(key)}" ${key === current ? 'selected' : ''}>${safe(recordLabel(item))} · v${ref?.version || '?'}</option>`;
   }).join('');
 }
-function formatV2CheckList(records, selected, type, emptyText) {
+function blockNeeds(item) {
+  const icons = blockDependencyKeys(item,'icons').length, pictures = blockDependencyKeys(item,'pictures').length;
+  const parts = [icons ? `${icons} icon${icons === 1 ? '' : 's'}` : '', pictures ? `${pictures} picture${pictures === 1 ? '' : 's'}` : ''].filter(Boolean);
+  return parts.length ? ` · uses ${parts.join(' and ')} (ticked for you)` : '';
+}
+function formatV2CheckList(records, selected, type, emptyText, neededBy=null) {
   const chosen = new Set((selected || []).map(refKeyValue));
   if (!(records || []).length) return `<p class="muted">${safe(emptyText)}</p>`;
   return records.map((item) => {
     const ref = recordRef(item), key = refKeyValue(item);
     const preview = type === 'picture' ? `<img class="picture-thumb picture-thumb-small" src="${safe(picturePreviewUrl(item))}" alt="" loading="lazy" decoding="async">` : '';
-    return `<label class="format-choice ${type === 'picture' ? 'format-picture-choice' : ''}"><input type="checkbox" data-format-${type} data-ref-id="${safe(ref?.id)}" value="${safe(key)}" ${chosen.has(key) ? 'checked' : ''}>${preview}<span><strong>${safe(recordLabel(item))}</strong><small>${safe(ref?.id)} · v${ref?.version}${type === 'block' ? ` · ${blockUnits(item)} of 15 page units${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}` : ''}</small></span></label>`;
+    return `<label class="format-choice ${type === 'picture' ? 'format-picture-choice' : ''}"><input type="checkbox" data-format-${type} data-ref-id="${safe(ref?.id)}" value="${safe(key)}" ${chosen.has(key) ? 'checked' : ''}>${preview}<span><strong>${safe(recordLabel(item))}</strong><small>${safe(ref?.id)} · v${ref?.version}${type === 'block' ? ` · ${blockUnits(item)} of 15 page units${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}${safe(blockNeeds(item))}` : ''}${neededBy?.has(key) ? `<em class="needed-by"> · needed by ${safe(neededBy.get(key).join(', '))}</em>` : ''}</small></span></label>`;
   }).join('');
 }
 function compatibleFormatBlocks(draft) {
@@ -864,9 +940,10 @@ function missingBlockResources(record, draft) {
 }
 function unavailableFormatBlocks(records, draft) {
   if (!records.length) return '';
-  return `<section class="format-unavailable"><strong>Other saved blocks need more resources</strong><p>Select the listed items in Resources, then return here.</p><div>${records.map((item) => {
-    const ref = recordRef(item), missing = missingBlockResources(item,draft);
+  return `<section class="format-unavailable"><strong>Blocks that do not fit this reader age</strong><p>Choose another reader age in Basics, or make a new version of the block with less content.</p><div>${records.map((item) => {
+    const ref = recordRef(item), missing = [];
     if (!blockFitsAge(item, draft.page.age_band || '7-9')) missing.push(`a reader age it fits (${(item.age_bands || []).join(', ') || 'none'}); this format is for ages ${draft.page.age_band || '7-9'}`);
+    if (item.compatible === false) missing.push('a new print test');
     return `<article><strong>${safe(recordLabel(item))}</strong><small>${safe(ref?.id)} · Needs ${safe(missing.join(', '))}</small></article>`;
   }).join('')}</div></section>`;
 }
@@ -879,18 +956,72 @@ function formatProgressionPhases(draft) {
   ];
   return draft.progression.phases;
 }
+// Screen order: Basics, Blocks, Resources, Title page, Progression, Review.
+// The step bodies keep their original numbers (2 = resources, 3 = blocks).
+const FORMAT_STEP_BODY = [0, 1, 3, 2, 4, 5, 6];
+function blocksForAge(draft) {
+  return (formatV2Catalog()?.blocks || []).filter((item) => {
+    const spec = item?.spec || item?.package || item || {};
+    if ((spec.schema_version !== undefined && spec.schema_version !== 2) || item.compatible === false) return false;
+    return blockFitsAge(item, draft.page.age_band || '7-9');
+  });
+}
+function neededResources(draft) {
+  // kind -> key -> labels of the selected blocks that need it
+  const needed = {icons:new Map(), pictures:new Map(), fonts:new Map()};
+  for (const key of draft.blocks) {
+    const record = findV2Record('blocks', key); if (!record) continue;
+    for (const kind of Object.keys(needed)) {
+      for (const dependency of blockDependencyKeys(record, kind)) {
+        if (!needed[kind].has(dependency)) needed[kind].set(dependency, []);
+        needed[kind].get(dependency).push(recordLabel(record));
+      }
+    }
+  }
+  return needed;
+}
+function autoSelectResources(draft) {
+  // Tick every exact icon, picture and font version the chosen blocks need.
+  const needed = neededResources(draft);
+  const choose = (list, key) => [...list.filter((item) => item.split('@')[0] !== key.split('@')[0]), key];
+  for (const key of needed.icons.keys()) draft.icons = choose(draft.icons, key);
+  for (const key of needed.pictures.keys()) draft.pictures = choose(draft.pictures || [], key);
+  const fonts = formatV2Catalog()?.fonts || [];
+  const comic = fonts.find((item) => recordRef(item)?.id === 'comic-neue') || fonts[0];
+  const fallback = comic ? refKeyValue(comic) : '';
+  const blockFonts = [...needed.fonts.keys()];
+  if (blockFonts[0] && ![draft.fonts.body, draft.fonts.heading].includes(blockFonts[0])) draft.fonts.body = blockFonts[0];
+  if (blockFonts[1] && ![draft.fonts.body, draft.fonts.heading].includes(blockFonts[1])) draft.fonts.heading = blockFonts[1];
+  if (!draft.fonts.body) draft.fonts.body = fallback;
+  if (!draft.fonts.heading) draft.fonts.heading = fallback;
+  return needed;
+}
+function choiceSummary() {
+  return '<p class="choice-summary" data-choice-summary></p>';
+}
+function updateChoiceSummaries() {
+  document.querySelectorAll('[data-choice-summary]').forEach((element) => {
+    const names = [...element.closest('fieldset').querySelectorAll('.format-choice input:checked')]
+      .map((input) => input.closest('.format-choice').querySelector('strong')?.textContent || input.value);
+    element.textContent = names.length ? `Selected (${names.length}): ${names.join(', ')}` : 'Nothing selected yet.';
+  });
+}
 function formatV2StepBody(step, draft) {
+  step = FORMAT_STEP_BODY[step] || step;
   const catalog = formatV2Catalog(), capabilities = catalog?.capabilities || {};
   if (step === 1) return `<div class="form-grid"><label class="field">Format ID<small>Lowercase letters, numbers and hyphens. Reuse this ID to create a protected new version.</small><input id="format-id" value="${safe(draft.id)}" pattern="[a-z][a-z0-9-]*" maxlength="64" required></label><label class="field">Name shown in Studio<input id="format-label" value="${safe(draft.label)}" maxlength="100" required></label><label class="field field-wide">What kind of workbook is this?<textarea id="format-description" rows="3" maxlength="1000" required>${safe(draft.description)}</textarea></label><label class="field field-wide">Reader age<small>Sets text size, writing-line spacing, and answer-box size for every page.</small><select id="format-age-band">${Object.entries(FORMAT_AGE_BANDS).map(([band,label]) => `<option value="${safe(band)}" ${(draft.page.age_band || '7-9') === band ? 'selected' : ''}>${safe(label)}</option>`).join('')}</select></label></div><fieldset class="format-fieldset"><legend>Print sizes this format supports</legend>${(capabilities.supported_trims || ['6x9','8.5x11']).map((trim) => `<label class="format-choice"><input type="checkbox" data-format-trim value="${safe(trim)}" ${draft.trims.includes(trim) ? 'checked' : ''}><span><strong>${trim === '6x9' ? '6 × 9 inches' : '8.5 × 11 inches'}</strong><small>Studio will privately test this exact trim.</small></span></label>`).join('')}</fieldset>`;
-  if (step === 2) return `<div class="format-gate-note"><strong>Resources come first.</strong><span>Blocks are checked against exact icon, picture, and font versions. Choose the visual resources this book needs and both fonts before continuing.</span></div><div class="format-resource-grid"><fieldset class="format-fieldset"><legend>Small instruction icons</legend>${searchBox('format-icon-search','Search icons…').replace('<input ','<input data-choice-search ')}<div class="format-choice-list">${formatV2CheckList(catalog.icons,draft.icons,'icon','Upload icons under Images → Icons if a block needs them.')}</div></fieldset><fieldset class="format-fieldset"><legend>Workbook pictures</legend>${searchBox('format-picture-search','Search pictures…').replace('<input ','<input data-choice-search ')}<div class="format-choice-list">${formatV2CheckList(formatPictures(),draft.pictures,'picture','Upload PNG pictures under Images → Pictures if a block needs them.')}</div></fieldset><fieldset class="format-fieldset format-font-panel"><legend>Fonts embedded in the PDF</legend><label class="field">Body font<select id="format-body-font">${formatV2Options(catalog.fonts,draft.fonts.body,'Choose the body font')}</select></label><label class="field">Heading font<select id="format-heading-font">${formatV2Options(catalog.fonts,draft.fonts.heading,'Choose the heading font')}</select></label><div class="format-upload"><strong>Upload another font</strong><div class="form-grid"><label class="field">Font ID<input id="format-font-id" pattern="[a-z][a-z0-9-]*" placeholder="my-readable-font"></label><label class="field">Font name<input id="format-font-label" placeholder="My Readable Font"></label><label class="field field-wide">TTF or OTF file<input id="format-font-file" type="file" accept=".ttf,.otf,font/ttf,font/otf"></label></div><button class="button" id="format-upload-font" type="button">Validate and add font</button></div></fieldset></div>`;
+  if (step === 2) {
+    const needed = neededResources(draft);
+    return `<div class="format-gate-note"><strong>Studio ticked what your blocks need.</strong><span>${needed.icons.size || needed.pictures.size ? `Your ${draft.blocks.length} block${draft.blocks.length === 1 ? '' : 's'} use ${needed.icons.size} icon${needed.icons.size === 1 ? '' : 's'} and ${needed.pictures.size} picture${needed.pictures.size === 1 ? '' : 's'}; they are already selected and marked "needed by".` : 'Your blocks need no icons or pictures.'} Add more only if you want them; Comic Neue is chosen for the text.</span></div><div class="format-resource-grid"><fieldset class="format-fieldset"><legend>Small instruction icons</legend>${searchBox('format-icon-search','Search icons…').replace('<input ','<input data-choice-search ')}${choiceSummary()}<div class="format-choice-list">${formatV2CheckList(catalog.icons,draft.icons,'icon','Upload icons under Images → Icons if a block needs them.',needed.icons)}</div></fieldset><fieldset class="format-fieldset"><legend>Workbook pictures</legend>${searchBox('format-picture-search','Search pictures…').replace('<input ','<input data-choice-search ')}${choiceSummary()}<div class="format-choice-list">${formatV2CheckList(formatPictures(),draft.pictures,'picture','Upload PNG pictures under Images → Pictures if a block needs them.',needed.pictures)}</div></fieldset><fieldset class="format-fieldset format-font-panel"><legend>Fonts embedded in the PDF</legend><label class="field">Body font<select id="format-body-font">${formatV2Options(catalog.fonts,draft.fonts.body,'Choose the body font')}</select></label><label class="field">Heading font<select id="format-heading-font">${formatV2Options(catalog.fonts,draft.fonts.heading,'Choose the heading font')}</select></label><div class="format-upload"><strong>Upload another font</strong><div class="form-grid"><label class="field">Font ID<input id="format-font-id" pattern="[a-z][a-z0-9-]*" placeholder="my-readable-font"></label><label class="field">Font name<input id="format-font-label" placeholder="My Readable Font"></label><label class="field field-wide">TTF or OTF file<input id="format-font-file" type="file" accept=".ttf,.otf,font/ttf,font/otf"></label></div><button class="button" id="format-upload-font" type="button">Validate and add font</button></div></fieldset></div>`;
+  }
   if (step === 3) {
-    const compatible = compatibleFormatBlocks(draft), allV2 = (catalog.blocks || []).filter((item) => {
+    const compatible = blocksForAge(draft), allV2 = (catalog.blocks || []).filter((item) => {
       const spec = item?.spec || item?.package || item || {};
       return spec.schema_version === undefined || spec.schema_version === 2;
     });
     const compatibleKeys = new Set(compatible.map(refKeyValue));
     const unavailable = allV2.filter((item) => !compatibleKeys.has(refKeyValue(item)));
-    return `<div class="format-gate-note"><strong>Choose from the blocks that match your resources.</strong><span>${unavailable.length ? `${unavailable.length} other saved block${unavailable.length === 1 ? '' : 's'} need additional resources. They are listed below so you can see exactly what to add.` : 'Every available block is compatible with the resources you chose.'}</span></div><fieldset class="format-fieldset"><legend>Activities allowed in this format</legend>${searchBox('format-block-search','Search blocks…').replace('<input ','<input data-choice-search ')}<div class="format-choice-list">${formatV2CheckList(compatible,draft.blocks,'block','Create a block in Block Lab, or go back and select its required resources.')}</div></fieldset>${unavailableFormatBlocks(unavailable,draft)}<p class="muted">A page always uses exactly 15 units: five 1/5-page blocks, three 1/3-page blocks, or one full-page block.</p>`;
+    return `<div class="format-gate-note"><strong>Choose the activities first.</strong><span>In the next step Studio ticks every icon, picture and font these blocks need for you.${unavailable.length ? ` ${unavailable.length} saved block${unavailable.length === 1 ? ' does' : 's do'} not fit ages ${safe(draft.page.age_band || '7-9')} and ${unavailable.length === 1 ? 'is' : 'are'} listed at the bottom.` : ''}</span></div><fieldset class="format-fieldset"><legend>Activities allowed in this format</legend>${searchBox('format-block-search','Search blocks…').replace('<input ','<input data-choice-search ')}${choiceSummary()}<div class="format-choice-list">${formatV2CheckList(compatible,draft.blocks,'block','No saved block fits this reader age yet. Add starter or classic blocks, or make one in Block Lab.')}</div></fieldset>${unavailableFormatBlocks(unavailable,draft)}<p class="muted">A page always uses exactly 15 units: five 1/5-page blocks, three 1/3-page blocks, or one full-page block.</p>`;
   }
   if (step === 4) {
     const templates = capabilities.trusted_title_templates || ['centered','centered-hero','playful-grid'];
@@ -912,9 +1043,20 @@ function formatPhaseEditor(phase, index, draft) {
 }
 function formatV2WizardEditor() {
   const draft = formatV2Draft(), step = state.formatV2Wizard.step;
-  const names = ['Basics','Resources','Blocks','Title page','Progression','Review'];
+  const names = ['Basics','Blocks','Resources','Title page','Progression','Review'];
   const back = editingLibrary() ? '<button class="button button-small editor-back" id="format-v2-exit" type="button">← Back to formats</button>' : '';
   return `<section class="card library-editor format-wizard">${back}<span class="eyebrow">BOOK FORMAT BUILDER</span><h2>${draft.id ? `New protected version of ${safe(draft.label || draft.id)}` : 'Create a Book Format'}</h2><p>Build the inside of a book in six guided steps. Studio blocks missing assets and print problems before activation. Existing books stay pinned to their exact format version.</p><ol class="format-steps">${names.map((name,index) => `<li class="${index + 1 === step ? 'current' : index + 1 < step ? 'done' : ''}"><span>${index + 1 < step ? '✓' : index + 1}</span>${safe(name)}</li>`).join('')}</ol><form id="format-v2-form" data-step="${step}">${formatV2StepBody(step,draft)}<div class="format-wizard-actions">${step > 1 ? '<button class="button" id="format-v2-back" type="button">← Back</button>' : '<span></span>'}${step < 6 ? '<button class="button button-primary" id="format-v2-next" type="button">Continue →</button>' : ''}</div></form></section>`;
+}
+function itemAttention(kind, item) {
+  // Orange: needs a new print test before new designs can use it.
+  // Red: switched off for new designs.
+  if (kind === 'pictures') return item.active === false || item.enabled === false ? ['is-disabled','Disabled'] : ['', ''];
+  if (kind === 'blocks' && item.spec?.schema_version === 2) return item.available_for_formats === false ? ['needs-attention','Needs retest'] : ['', ''];
+  if (item.active) return ['', ''];
+  return item.enabled ? ['needs-attention','Needs retest'] : ['is-disabled','Disabled'];
+}
+function attentionBadge(label) {
+  return label ? ` <span class="status-badge">${label === 'Disabled' ? '⛔' : '⚠'} ${safe(label)}</span>` : '';
 }
 function libraryItemActions(kind, item) {
   const clone = `<button class="button button-small" type="button" data-library-clone="${safe(item.id)}@${item.version}">${kind === 'blocks' && item.spec?.schema_version === 2 ? 'Create new version' : 'Clone as new version'}</button>`;
@@ -933,7 +1075,7 @@ function libraryEditor() {
   const kind = state.libraryTab, draft = libraryDraft(), spec = draft.spec || {};
   const common = `<div class="form-grid"><label class="field">ID <small>Lowercase letters, numbers and hyphens. Use the same ID to create a new version.</small><input name="id" value="${safe(draft.id)}" pattern="[a-z][a-z0-9-]*" maxlength="64" required></label><label class="field">Name shown in Studio<input name="label" value="${safe(draft.label)}" maxlength="100" required></label></div>`;
   if (kind === 'icons') {
-    return `<section class="card library-editor"><span class="eyebrow">ICON LIBRARY</span><h2>Add icons</h2><p>Upload one or many icons. Studio validates every file and creates protected versions automatically.</p>${bulkIconEditor()}</section>`;
+    return `<section class="card library-editor"><span class="eyebrow">ICON LIBRARY</span><h2>Add icons</h2><p>Upload one or many icons, or make one with ChatGPT. Studio validates every icon and creates protected versions automatically.</p>${bulkIconEditor()}${iconMakerEditor()}</section>`;
   }
   if (kind === 'blocks') {
     const back = editingLibrary() ? '<button class="button button-small editor-back" id="library-clear" type="button">← Back to blocks</button>' : '';
@@ -954,7 +1096,8 @@ function renderLibrary() {
     const ref = recordRef(item);
     const status = item.active ? 'Tested and active' : item.enabled ? 'Needs retest' : 'Disabled';
     const toggle = item.active ? 'Disable' : item.enabled ? 'Retest & activate' : 'Test & enable';
-    return `<article class="library-item" data-search="${safe(searchText(recordLabel(item), ref?.id, item.spec?.description || item.description))}"><div><strong>${safe(recordLabel(item))} <span class="library-version">v${ref?.version || '?'}</span></strong><small>${safe(ref?.id)} · ${status}</small><p>${safe(item.spec?.description || item.description || 'Versioned Book Format')}</p></div><div class="button-row"><button class="button button-small" type="button" data-format-v2-clone="${safe(refKeyValue(item))}">Create new version</button><button class="button button-small" type="button" data-format-v2-enable="${safe(refKeyValue(item))}" data-task-key="format-enable:${safe(refKeyValue(item))}">${toggle}</button><button class="button button-small button-danger" type="button" data-format-v2-remove="${safe(refKeyValue(item))}">Remove</button></div></article>`;
+    const [attention, badge] = itemAttention('formats', item);
+    return `<article class="library-item ${attention}" data-search="${safe(searchText(recordLabel(item), ref?.id, item.spec?.description || item.description))}"><div><strong>${safe(recordLabel(item))} <span class="library-version">v${ref?.version || '?'}</span>${attentionBadge(badge)}</strong><small>${safe(ref?.id)} · ${status}</small><p>${safe(item.spec?.description || item.description || 'Versioned Book Format')}</p></div><div class="button-row"><button class="button button-small" type="button" data-format-v2-clone="${safe(refKeyValue(item))}">Create new version</button><button class="button button-small" type="button" data-format-v2-enable="${safe(refKeyValue(item))}" data-task-key="format-enable:${safe(refKeyValue(item))}">${toggle}</button><button class="button button-small button-danger" type="button" data-format-v2-remove="${safe(refKeyValue(item))}">Remove</button></div></article>`;
   }).join('')}</div>` : '';
   const showingPictures = itemKind === 'pictures';
   const imageTabs = kind === 'icons' ? `<div class="image-kind-tabs" role="tablist" aria-label="Image types"><button type="button" class="button ${showingPictures ? '' : 'active'}" data-image-tab="icons" role="tab" aria-selected="${!showingPictures}">Icons</button><button type="button" class="button ${showingPictures ? 'active' : ''}" data-image-tab="pictures" role="tab" aria-selected="${showingPictures}">Pictures</button></div>` : '';
@@ -962,9 +1105,10 @@ function renderLibrary() {
   const emptyMessage = showingPictures ? 'No uploaded pictures yet. Add transparent PNG artwork for objects such as cats, hats, or books.' : kind === 'icons' ? 'No uploaded icons yet. The built-in Lucide icons are still available.' : 'Nothing here yet. Use the designer to add your first item.';
   const sectionLabel = showingPictures ? 'Pictures' : kind === 'icons' ? 'Icons' : labels[kind];
   const editor = showingPictures ? `<section class="card library-editor"><span class="eyebrow">PICTURE LIBRARY</span><h2>Add workbook pictures</h2><p>Pictures are normalized, versioned, and checked before blocks can use them.</p>${bulkPictureEditor()}</section>` : libraryEditor();
-  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">YOUR VERSIONED DESIGN LIBRARY</span><h1>Studio Library</h1><p class="lead">Build from safe layouts, printable icons and pictures, and whole-book formats. New versions never alter your existing books.</p></div><div class="hero-actions"><button class="button" id="library-refresh" type="button">↻ Refresh</button></div></div><div class="library-tabs" role="tablist" aria-label="Library items">${Object.entries(labels).map(([key,label]) => `<button type="button" class="button ${key === kind ? 'active' : ''}" data-library-tab="${key}" role="tab" aria-selected="${key === kind}">${label}</button>`).join('')}</div>${imageTabs}<div id="library-activity" class="activity-panel hidden" role="status"></div><div id="library-error" class="notice notice-error ${state.libraryError ? '' : 'hidden'}" role="alert">${safe(state.libraryError)}</div><div id="library-notice" class="notice notice-success ${state.libraryNotice ? '' : 'hidden'}" role="status">${safe(state.libraryNotice)}</div><div class="library-grid"><section class="card library-list"><h2>${sectionLabel}</h2>${searchBox('library-search', `Search ${showingPictures ? 'pictures' : kind === 'icons' ? 'icons (yours and built-in)' : kind === 'blocks' ? 'blocks' : 'formats'} by name or keyword…`, state.librarySearch[itemKind] || '')}<p>${showingPictures ? 'Disabling hides a picture from new blocks and formats. Existing books keep their exact pinned picture.' : kind === 'categories' ? 'Only tested formats appear when creating a new book. Existing books keep their pinned versions.' : 'Disabling hides a version from new designs; it does not damage books already using it.'}</p>${v2List}${items.length ? items.map((item) => `<article class="library-item ${showingPictures ? 'picture-library-item' : ''}" data-search="${safe(searchText(item.label, item.id, item.spec?.keywords || [], item.spec?.content_prompt || '', item.spec?.size ? item.spec.size.replaceAll('_',' ') : ''))}">${showingPictures ? `<img class="picture-thumb" src="${safe(picturePreviewUrl(item))}" alt="Preview of ${safe(item.label)}" loading="lazy" decoding="async">` : ''}<div><strong>${safe(item.label)} <span class="library-version">v${item.version}</span></strong><small>${safe(item.id)} · ${showingPictures ? (item.active === false || item.enabled === false ? 'Disabled for new designs' : 'Available for new designs') : item.spec?.schema_version === 2 ? (item.available_for_formats === false ? 'Needs a new print test after Studio was updated' : `Ready for Book Formats${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}`) : item.active ? 'Active' : item.enabled ? 'Needs retest' : 'Disabled'}</small><p>${safe(libraryRecordDescription(itemKind,item))}</p>${showingPictures ? pictureItemActions(item) : ''}</div>${showingPictures ? '' : `<div class="button-row">${libraryItemActions(kind,item)}</div>`}</article>`).join('') : v2Formats.length ? '' : `<p class="muted">${emptyMessage}</p>`}${builtIn}</section>${editor}</div>`;
+  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">YOUR VERSIONED DESIGN LIBRARY</span><h1>Studio Library</h1><p class="lead">Build from safe layouts, printable icons and pictures, and whole-book formats. New versions never alter your existing books.</p></div><div class="hero-actions"><button class="button" id="library-refresh" type="button">↻ Refresh</button></div></div><div class="library-tabs" role="tablist" aria-label="Library items">${Object.entries(labels).map(([key,label]) => `<button type="button" class="button ${key === kind ? 'active' : ''}" data-library-tab="${key}" role="tab" aria-selected="${key === kind}">${label}</button>`).join('')}</div>${imageTabs}<div id="library-activity" class="activity-panel hidden" role="status"></div><div id="library-error" class="notice notice-error ${state.libraryError || state.libraryDiagnostics ? '' : 'hidden'}" role="alert">${safe([state.libraryError, state.libraryDiagnostics].filter(Boolean).join('\n'))}</div><div id="library-notice" class="notice notice-success ${state.libraryNotice ? '' : 'hidden'}" role="status">${safe(state.libraryNotice)}</div><div class="library-grid"><section class="card library-list"><h2>${sectionLabel}</h2>${searchBox('library-search', `Search ${showingPictures ? 'pictures' : kind === 'icons' ? 'icons (yours and built-in)' : kind === 'blocks' ? 'blocks' : 'formats'} by name or keyword…`, state.librarySearch[itemKind] || '')}<p>${showingPictures ? 'Disabling hides a picture from new blocks and formats. Existing books keep their exact pinned picture.' : kind === 'categories' ? 'Only tested formats appear when creating a new book. Existing books keep their pinned versions.' : 'Disabling hides a version from new designs; it does not damage books already using it.'}</p><div class="library-scroll">${v2List}${items.length ? items.map((item) => `<article class="library-item ${showingPictures ? 'picture-library-item' : ''} ${itemAttention(itemKind,item)[0]}" data-search="${safe(searchText(item.label, item.id, item.spec?.keywords || [], item.spec?.content_prompt || '', item.spec?.size ? item.spec.size.replaceAll('_',' ') : ''))}">${showingPictures ? `<img class="picture-thumb" src="${safe(picturePreviewUrl(item))}" alt="Preview of ${safe(item.label)}" loading="lazy" decoding="async">` : ''}<div><strong>${safe(item.label)} <span class="library-version">v${item.version}</span>${attentionBadge(itemAttention(itemKind,item)[1])}</strong><small>${safe(item.id)} · ${showingPictures ? (item.active === false || item.enabled === false ? 'Disabled for new designs' : 'Available for new designs') : item.spec?.schema_version === 2 ? (item.available_for_formats === false ? 'Needs a new print test after Studio was updated' : `Ready for Book Formats${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}`) : item.active ? 'Active' : item.enabled ? 'Needs retest' : 'Disabled'}</small><p>${safe(libraryRecordDescription(itemKind,item))}</p>${showingPictures ? pictureItemActions(item) : ''}</div>${showingPictures ? '' : `<div class="button-row">${libraryItemActions(kind,item)}</div>`}</article>`).join('') : v2Formats.length ? '' : `<p class="muted">${emptyMessage}</p>`}${builtIn}</div></section>${editor}</div>`;
   renderSidebar();
   remember(libraryView());
+  if (placeInlineMessage() && state.inlineError?.kind === 'success') $('#library-notice')?.classList.add('hidden');
   renderActivity();
   bindChoiceSearches();
   $('#library-search')?.addEventListener('input', (event) => { state.librarySearch[itemKind] = event.target.value; applyLibrarySearch(); });
@@ -1010,12 +1154,16 @@ function renderLibrary() {
   $('#block-lab-copy')?.addEventListener('click', copyBlockLabPrompt);
   $('#block-lab-import')?.addEventListener('click', importBlockLabPackage);
   $('#block-lab-approve')?.addEventListener('click', approveBlockLabPackage);
+  $('#block-lab-copy-correction')?.addEventListener('click', () => copyText(
+    blockLabCorrection(`The block does not print well at any reader age. Keep the block's purpose; shorten or enlarge its content so the longest content fits and typical content fills the block.\n${blockLabPreviewProblems(state.blockLabPreview)}`),
+    'Correction request copied. Paste it into ChatGPT.'));
   $('#block-lab-package')?.addEventListener('input', (event) => {
     state.blockLabPackage = event.target.value;
     // An edited package must be tested again before it can be approved.
     if (state.blockLabPreview) { state.blockLabPreview = null; $('#block-lab-preview').innerHTML = ''; }
   });
   bindFormatV2Wizard();
+  bindIconMaker();
   document.querySelectorAll('[data-library-clone]').forEach((button) => button.addEventListener('click', () => {
     const item = items.find((entry) => definitionKey(entry) === button.dataset.libraryClone);
     if (!item) return;
@@ -1040,7 +1188,7 @@ function renderLibrary() {
     try {
       const activate = !item.active;
       await api(`/api/library/v2/formats/${encodeURIComponent(ref.id)}/${ref.version}/enabled`, {method:'POST', body:JSON.stringify({enabled:activate})});
-      state.libraryNotice = `${recordLabel(item)} v${ref.version} ${activate ? 'tested and activated' : 'disabled'}. Existing books are unchanged.`;
+      librarySuccess(`${recordLabel(item)} v${ref.version} ${activate ? 'tested and activated' : 'disabled'}. Existing books are unchanged.`);
       await loadLibrary(); await loadDefinitions();
     } catch (error) { libraryFailure(error.message); button.disabled = false; }
   }));
@@ -1051,7 +1199,7 @@ function renderLibrary() {
     button.disabled = true; state.libraryError = '';
     try {
       await api(`/api/library/v2/formats/${encodeURIComponent(ref.id)}/${ref.version}`, {method:'DELETE'});
-      state.libraryNotice = `${recordLabel(item)} v${ref.version} was removed. Its version number remains protected.`;
+      librarySuccess(`${recordLabel(item)} v${ref.version} was removed. Its version number remains protected.`);
       await loadLibrary(); await loadDefinitions();
     } catch (error) { libraryFailure(error.message); button.disabled = false; }
   }));
@@ -1062,7 +1210,7 @@ function renderLibrary() {
     button.disabled = true; state.libraryError = '';
     try {
       await api(`/api/library/pictures/${encodeURIComponent(item.id)}/${item.version}/enabled`, {method:'POST',body:JSON.stringify({enabled})});
-      state.libraryNotice = `${item.label} v${item.version} ${enabled ? 'is available to new blocks and formats again' : 'was hidden from new blocks and formats'}. Existing books are unchanged.`;
+      librarySuccess(`${item.label} v${item.version} ${enabled ? 'is available to new blocks and formats again' : 'was hidden from new blocks and formats'}. Existing books are unchanged.`);
       await loadLibrary(); await loadDefinitions();
     } catch (error) { libraryFailure(error.message); button.disabled = false; }
   }));
@@ -1072,7 +1220,7 @@ function renderLibrary() {
     button.disabled = true; state.libraryError = '';
     try {
       await api(`/api/library/pictures/${encodeURIComponent(item.id)}/${item.version}`, {method:'DELETE'});
-      state.libraryNotice = `${item.label} v${item.version} was removed. Its version number remains protected.`;
+      librarySuccess(`${item.label} v${item.version} was removed. Its version number remains protected.`);
       await loadLibrary(); await loadDefinitions();
     } catch (error) { libraryFailure(error.message); button.disabled = false; }
   }));
@@ -1081,7 +1229,7 @@ function renderLibrary() {
     button.disabled = true; button.textContent = 'Testing classic blocks…'; state.libraryError = '';
     try {
       const result = await api('/api/library/blocks/classic-pack', {method:'POST'});
-      state.libraryNotice = result.installed.length ? `Added ${result.installed.length} classic block${result.installed.length === 1 ? '' : 's'}.${result.skipped.length ? ` ${result.skipped.length} already in your library were left unchanged.` : ''}` : 'All classic blocks are already in your library.';
+      librarySuccess(result.installed.length ? `Added ${result.installed.length} classic block${result.installed.length === 1 ? '' : 's'}.${result.skipped.length ? ` ${result.skipped.length} already in your library were left unchanged.` : ''}` : 'All classic blocks are already in your library.');
       await loadLibrary();
     } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Add classic blocks'; }
   });
@@ -1090,7 +1238,7 @@ function renderLibrary() {
     button.disabled = true; button.textContent = 'Testing starter blocks…'; state.libraryError = '';
     try {
       const result = await api('/api/library/blocks/starter-pack', {method:'POST'});
-      state.libraryNotice = result.installed.length ? `Added ${result.installed.length} starter block${result.installed.length === 1 ? '' : 's'}.${result.skipped.length ? ` ${result.skipped.length} already in your library were left unchanged.` : ''}` : 'All starter blocks are already in your library.';
+      librarySuccess(result.installed.length ? `Added ${result.installed.length} starter block${result.installed.length === 1 ? '' : 's'}.${result.skipped.length ? ` ${result.skipped.length} already in your library were left unchanged.` : ''}` : 'All starter blocks are already in your library.');
       await loadLibrary();
     } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Add starter blocks'; }
   });
@@ -1100,7 +1248,7 @@ function renderLibrary() {
     button.disabled = true; button.textContent = 'Running print test…'; state.libraryError = '';
     try {
       await api(`/api/library/blocks/${encodeURIComponent(item.id)}/${item.version}/retest`, {method:'POST'});
-      state.libraryNotice = `${item.label} is ready for new Book Formats.`;
+      librarySuccess(`${item.label} is ready for new Book Formats.`);
       await loadLibrary();
     } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Retest for Book Formats'; }
   }));
@@ -1111,7 +1259,7 @@ function renderLibrary() {
     try {
       const activate = !item.active;
       await api(`/api/library/${kind}/${encodeURIComponent(item.id)}/${item.version}/enabled`, {method:'POST', body:JSON.stringify({enabled:activate})});
-      state.libraryNotice = `${item.label} v${item.version} ${activate ? 'tested and activated' : 'disabled'}. Existing books are unchanged.`;
+      librarySuccess(`${item.label} v${item.version} ${activate ? 'tested and activated' : 'disabled'}. Existing books are unchanged.`);
       await loadLibrary(); await loadDefinitions();
     } catch (error) { libraryFailure(error.message); button.disabled = false; }
   }));
@@ -1121,14 +1269,14 @@ function renderLibrary() {
     button.disabled = true; state.libraryError = '';
     try {
       await api(`/api/library/${kind}/${encodeURIComponent(item.id)}/${item.version}`, {method:'DELETE'});
-      state.libraryNotice = `${item.label} v${item.version} removed from the Library.`;
+      librarySuccess(`${item.label} v${item.version} removed from the Library.`);
       await loadLibrary(); await loadDefinitions();
     } catch (error) { libraryFailure(error.message); button.disabled = false; }
   }));
 }
 function captureFormatV2Step() {
   const form = $('#format-v2-form'); if (!form) return;
-  const draft = formatV2Draft(), step = Number(form.dataset.step);
+  const draft = formatV2Draft(), step = FORMAT_STEP_BODY[Number(form.dataset.step)];
   if (step === 1) {
     draft.id = $('#format-id').value.trim(); draft.label = $('#format-label').value.trim();
     draft.description = $('#format-description').value.trim();
@@ -1160,6 +1308,7 @@ function captureFormatV2Step() {
   }
 }
 function validateFormatV2Step(step, draft) {
+  step = FORMAT_STEP_BODY[step] || step;
   if (step === 1) {
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(draft.id)) return 'Use a lowercase format ID such as cvc-practice.';
     if (!draft.label || !draft.description) return 'Enter the format name and what the workbook is for.';
@@ -1167,11 +1316,18 @@ function validateFormatV2Step(step, draft) {
   }
   if (step === 2) {
     if (!draft.fonts.body || !draft.fonts.heading) return 'Choose both a body font and a heading font.';
+    const compatible = new Set(compatibleFormatBlocks(draft).map(refKeyValue));
+    const problems = draft.blocks.filter((key) => !compatible.has(key)).map((key) => {
+      const record = findV2Record('blocks', key);
+      return `${recordLabel(record || {id:key.split('@')[0]})} needs ${missingBlockResources(record || {}, draft).join(', ') || 'a reader age this format uses'}`;
+    });
+    if (problems.length) return `Tick these again (they were unticked) or remove the block in the Blocks step:\n${problems.join('\n')}`;
   }
   if (step === 3) {
-    if (!draft.blocks.length) return 'Choose at least one compatible block.';
-    const compatible = new Set(compatibleFormatBlocks(draft).map(refKeyValue));
-    if (draft.blocks.some((key) => !compatible.has(key))) return 'One selected block no longer matches the exact icons, pictures, or fonts. Go back to Resources, then choose compatible blocks again.';
+    if (!draft.blocks.length) return 'Choose at least one block.';
+    const fits = new Set(blocksForAge(draft).map(refKeyValue));
+    const wrong = draft.blocks.filter((key) => !fits.has(key));
+    if (wrong.length) return `These blocks do not fit ages ${draft.page.age_band || '7-9'}: ${wrong.map((key) => recordLabel(findV2Record('blocks', key) || {id:key.split('@')[0]})).join(', ')}. Untick them or choose another reader age in Basics.`;
   }
   if (step === 4) {
     if (draft.title.mode === 'dynamic' && draft.title.template === 'centered-hero' && !draft.title.hero) return 'Choose a validated title image for the centered hero layout.';
@@ -1201,8 +1357,17 @@ function bindFormatV2Wizard() {
     captureFormatV2Step();
     const message = validateFormatV2Step(state.formatV2Wizard.step,formatV2Draft());
     if (message) { libraryFailure(message); return; }
+    if (FORMAT_STEP_BODY[state.formatV2Wizard.step] === 3) autoSelectResources(formatV2Draft());
     state.libraryError = ''; state.formatV2Wizard.step += 1; renderLibrary();
   });
+  // Save every tick immediately, so searching, going back or a refresh of
+  // the Library never loses a choice.
+  form.addEventListener('change', (event) => {
+    if (event.target.matches('[data-choice-search]')) return;
+    try { captureFormatV2Step(); } catch { /* the step is captured again on Continue */ }
+    updateChoiceSummaries();
+  });
+  updateChoiceSummaries();
   $('#format-v2-back')?.addEventListener('click', () => {
     captureFormatV2Step(); state.libraryError = '';
     state.formatV2Wizard.step = Math.max(1,state.formatV2Wizard.step - 1); renderLibrary();
@@ -1252,7 +1417,7 @@ async function uploadFormatFont() {
     const key = refKeyValue(record), draft = formatV2Draft();
     if (!draft.fonts.body) draft.fonts.body = key;
     if (!draft.fonts.heading) draft.fonts.heading = key;
-    state.libraryNotice = `${recordLabel(record)} was validated and is ready to embed.`; state.libraryError = ''; renderLibrary();
+    librarySuccess(`${recordLabel(record)} was validated and is ready to embed.`); state.libraryError = ''; renderLibrary();
   } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Validate and add font'; }
 }
 function uploadIdFromFilename(filename, suffix) {
@@ -1273,7 +1438,7 @@ async function uploadFormatTitlePdf(trim) {
     const record = uploadedRecord(result,'asset');
     if (!addFormatInventory('assets',record)) throw new Error('Studio validated the PDF but did not return its version.');
     formatV2Draft().title.pdfs[trim] = refKeyValue(record);
-    state.libraryNotice = `${trim} title page passed page-size, page-count, and embedded-font checks.`; state.libraryError = ''; renderLibrary();
+    librarySuccess(`${trim} title page passed page-size, page-count, and embedded-font checks.`); state.libraryError = ''; renderLibrary();
   } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Validate PDF'; }
 }
 function buildFormatV2Payload(draft) {
@@ -1312,7 +1477,7 @@ async function activateFormatV2() {
   try {
     const result = await api('/api/library/v2/formats',{method:'POST',body:JSON.stringify(payload)});
     const saved = uploadedRecord(result,'format');
-    state.libraryNotice = `${recordLabel(saved) || draft.label} passed the private print test and is active. Existing books are unchanged.`;
+    librarySuccess(`${recordLabel(saved) || draft.label} passed the private print test and is active. Existing books are unchanged.`);
     state.formatV2Wizard = {step:1,draft:null};
     await loadLibrary(); await loadDefinitions();
   } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Run private print test & activate'; }
@@ -1360,6 +1525,10 @@ async function copyBlockLabPrompt() {
   try { await navigator.clipboard.writeText(textarea.value); toast('Block instructions copied.'); }
   catch { textarea.focus(); textarea.select(); toast('Instructions selected. Press Ctrl+C to copy.'); }
 }
+function blockLabPreviewProblems(preview) {
+  return Object.entries(preview.quality || {}).flatMap(([band, trims]) => Object.entries(trims).flatMap(([trim, quality]) =>
+    (quality.failures || []).map((failure) => `Ages ${band} on ${trim}: ${failure}${quality.fill !== null && quality.fill !== undefined ? ` (${Math.floor(quality.fill * 100)}% filled)` : ''}`))).join('\n');
+}
 function blockLabPreviewMarkup() {
   const preview = state.blockLabPreview;
   if (!preview) return '';
@@ -1375,7 +1544,7 @@ function blockLabPreviewMarkup() {
   const summary = preview.can_save
     ? `Prints well for ages ${preview.age_bands.join(', ')}. Look at the pictures, then approve to save this version.`
     : 'This block does not print well at any reader age yet. Copy the problems below back to the AI and ask for a corrected package.';
-  return `<div class="block-preview"><h4>Preview: ${safe(preview.label)} v${preview.version}</h4><p>${safe(summary)}</p>${rows}<div class="button-row"><button class="button button-primary" id="block-lab-approve" type="button" data-task-key="block-save" ${preview.can_save ? '' : 'disabled'}>Approve and save block</button></div></div>`;
+  return `<div class="block-preview"><h4>Preview: ${safe(preview.label)} v${preview.version}</h4><p>${safe(summary)}</p>${rows}<div class="button-row"><button class="button button-primary" id="block-lab-approve" type="button" data-task-key="block-save" ${preview.can_save ? '' : 'disabled'}>Approve and save block</button>${preview.can_save ? '' : '<button class="button" id="block-lab-copy-correction" type="button">Copy a correction request for ChatGPT</button>'}</div></div>`;
 }
 async function importBlockLabPackage() {
   const textarea = $('#block-lab-package');
@@ -1406,7 +1575,7 @@ async function approveBlockLabPackage() {
     });
     state.blockLabPackage = ''; state.blockLabPrompt = ''; state.blockLabPreview = null;
     state.libraryDrafts.blocks = null;
-    state.libraryNotice = `${record.label} v${record.version} is saved. It prints well for ages ${(record.package?.proof?.age_bands || []).join(', ')} and is ready for the Book Format builder.`;
+    librarySuccess(`${record.label} v${record.version} is saved. It prints well for ages ${(record.package?.proof?.age_bands || []).join(', ')} and is ready for the Book Format builder.`);
     await loadLibrary();
   } catch (error) {
     libraryFailure(error.message); button.textContent = 'Approve and save block'; button.disabled = false;
@@ -1434,8 +1603,8 @@ async function importBulkIcons() {
     state.libraryBulkIcons = [];
     const imported = result.imported || [], failed = result.failed || [];
     state.libraryNotice = imported.length ? `${imported.length} icon${imported.length === 1 ? '' : 's'} imported and activated.${imported.some((item) => item.new_version) ? ' Matching names became protected new versions.' : ''}` : '';
-    state.libraryError = failed.length ? failed.map((item) => `${item.filename}: ${item.message}`).join('\n') : '';
     await loadLibrary(); await loadDefinitions();
+    if (failed.length) libraryFailure(failureLines(failed, imported.length ? `${imported.length} icon${imported.length === 1 ? ' was' : 's were'} added. These were not:` : 'These icons were not added:'));
   } catch (error) {
     libraryFailure(error.message); button.disabled = false;
     button.textContent = `Validate and import ${files.length} icon${files.length === 1 ? '' : 's'}`;
@@ -1472,23 +1641,33 @@ async function importBulkPictures() {
     const imported = result.imported || [], failed = result.failed || [];
     const warningLines = imported.flatMap((item) => (item.warnings || []).map((warning) => `${item.label || item.filename}: ${typeof warning === 'string' ? warning : warning.message || JSON.stringify(warning)}`));
     state.libraryNotice = imported.length ? `${imported.length} picture${imported.length === 1 ? '' : 's'} imported as safe, versioned PNG assets.${imported.some((item) => item.new_version) ? ' Matching names became protected new versions.' : ''}${warningLines.length ? `\nWarnings:\n${warningLines.join('\n')}` : ''}` : '';
-    state.libraryError = failed.length ? failed.map((item) => `${item.filename}: ${item.message}${(item.details || []).length ? `\n${item.details.join('\n')}` : ''}`).join('\n') : '';
     await loadLibrary(); await loadDefinitions();
+    if (failed.length) libraryFailure(failureLines(failed, imported.length ? `${imported.length} picture${imported.length === 1 ? ' was' : 's were'} added. These were not:` : 'These pictures were not added:'));
   } catch (error) {
     libraryFailure(error.message); button.disabled = false;
     button.textContent = `Validate and import ${files.length} picture${files.length === 1 ? '' : 's'}`;
   }
 }
+function failureLines(failed, heading) {
+  return [heading, ...failed.map((item) => {
+    const extra = [...new Set(item.details || [])].filter((line) => line && !String(item.message).includes(line));
+    return `• ${item.filename}: ${item.message}${extra.length ? ` ${extra.join(' ')}` : ''}`;
+  })].join('\n');
+}
 function libraryFailure(message) {
+  // Errors appear right under the button that caused them, with a Copy
+  // button, instead of at the top of the page.
+  state.inlineError = {selector:state.lastAction, message, kind:'error'};
+  if (placeInlineMessage()) return;
   state.libraryError = message;
-  const box = $('#library-error'); if (box) { box.textContent = message; box.classList.remove('hidden'); }
+  const box = $('#library-error'); if (box) { box.textContent = message; box.classList.remove('hidden'); box.scrollIntoView({block:'nearest'}); }
 }
 async function loadLibrary() {
   try {
     state.library = await api('/api/library');
     const diagnostics = Object.entries(state.library?.diagnostics || {})
       .map(([name, message]) => `${name}: ${message}`);
-    state.libraryError = diagnostics.join(' ');
+    state.libraryDiagnostics = diagnostics.join('\n');
     renderLibrary();
   }
   catch (error) {
@@ -1622,6 +1801,79 @@ window.addEventListener('error', (event) => {
   if (!event.message) return;
   toast(`Something went wrong: ${event.message}. Your saved work is safe; press Refresh if the page looks wrong.`);
 });
+
+// --- Messages next to the button that caused them ------------------------------
+function actionSelector(button) {
+  if (button.id) return `#${CSS.escape(button.id)}`;
+  const attribute = [...button.attributes].find((item) => item.name.startsWith('data-') && item.name !== 'data-task-key');
+  return attribute ? `[${attribute.name}="${CSS.escape(attribute.value)}"]` : null;
+}
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('button, label.button');
+  if (!button || !$('#main')?.contains(button) || button.closest('.inline-message')) return;
+  state.lastAction = actionSelector(button);
+  // A new action replaces the previous message.
+  if (state.inlineError?.kind === 'success') state.libraryNotice = '';
+  state.inlineError = null;
+  document.querySelectorAll('.inline-message').forEach((element) => element.remove());
+}, true);
+document.addEventListener('submit', (event) => {
+  // Pressing Enter in a search box or field must never reload Studio.
+  if (event.target.closest('#main')) event.preventDefault();
+});
+function blockLabCorrection(problems) {
+  const lines = [
+    'Studio could not accept your block package. Fix these problems and return the COMPLETE corrected JSON package only, with no other text.',
+    '', 'Problems found by Studio:', problems, '',
+  ];
+  if (state.blockLabPrompt) lines.push('Original instructions:', state.blockLabPrompt, '');
+  if (state.blockLabPackage) lines.push('Your previous package:', state.blockLabPackage);
+  return lines.join('\n');
+}
+function correctionFor(selector, message) {
+  if (/block-lab-(import|approve)/.test(selector || '')) return blockLabCorrection(message);
+  if (/icon-maker/.test(selector || '')) return iconMakerCorrection(message);
+  return '';
+}
+async function copyText(text, done) {
+  try { await navigator.clipboard.writeText(text); toast(done); }
+  catch { toast('Copying failed. Select the text and press Ctrl+C.'); }
+}
+function placeInlineMessage() {
+  const message = state.inlineError;
+  document.querySelectorAll('.inline-message').forEach((element) => element.remove());
+  if (!message?.selector) return false;
+  let anchor;
+  try { anchor = document.querySelector(message.selector); } catch { return false; }
+  if (!anchor || !$('#main').contains(anchor)) return false;
+  const box = document.createElement('div');
+  box.className = `inline-message notice ${message.kind === 'error' ? 'notice-error' : 'notice-success'}`;
+  box.setAttribute('role', message.kind === 'error' ? 'alert' : 'status');
+  const text = document.createElement('div'); text.textContent = message.message; box.append(text);
+  if (message.kind === 'error') {
+    const actions = document.createElement('div'); actions.className = 'button-row';
+    const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'button button-small';
+    copy.textContent = 'Copy error';
+    copy.addEventListener('click', () => copyText(message.message, 'Error copied.'));
+    actions.append(copy);
+    const correction = correctionFor(message.selector, message.message);
+    if (correction) {
+      const ask = document.createElement('button'); ask.type = 'button'; ask.className = 'button button-small button-primary';
+      ask.textContent = 'Copy a correction request for ChatGPT';
+      ask.addEventListener('click', () => copyText(correction, 'Correction request copied. Paste it into ChatGPT.'));
+      actions.prepend(ask);
+    }
+    box.append(actions);
+  }
+  (anchor.closest('.button-row') || anchor).after(box);
+  box.scrollIntoView({block:'nearest', behavior:'smooth'});
+  return true;
+}
+function librarySuccess(message) {
+  // Shown next to the button when it is still on the page, else at the top.
+  state.libraryNotice = message;
+  state.inlineError = {selector:state.lastAction, message, kind:'success'};
+}
 
 // --- Search ------------------------------------------------------------------
 function searchText(...values) {

@@ -171,9 +171,10 @@ def test_library_button_adds_the_starter_pack(tmp_path, monkeypatch):
             page.locator("#open-library").click()
             page.locator('[data-library-tab="blocks"]').click()
             page.locator("#block-starter-pack").click()
-            page.locator("#library-notice").get_by_text("Added").wait_for()
+            # The result appears next to the button that was clicked.
+            page.locator(".inline-message").get_by_text("Added").wait_for()
             assert f"Added {len(starter_blocks())} starter blocks" in page.locator(
-                "#library-notice").inner_text()
+                ".inline-message").inner_text()
             page.get_by_text("Sound Boxes", exact=False).first.wait_for()
         finally:
             chromium.close()
