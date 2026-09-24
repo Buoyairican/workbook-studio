@@ -14,7 +14,6 @@ from workbook_studio.guided_manager import GuidedManager
 from workbook_studio.models import StudioError
 from workbook_studio.starter_blocks import starter_blocks
 
-import test_format_v2_runtime as base
 
 
 def measured(**changes) -> dict:

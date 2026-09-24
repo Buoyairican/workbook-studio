@@ -20,6 +20,7 @@ Checks:
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 MIN_FILL = 0.40          # printed marks must span at least this share of the slot
@@ -136,6 +137,7 @@ def assess(maximum: dict, normal: dict | None, *, caption_pt: float,
         result.fill = round(normal["fill"], 3)
         if check_fill and normal["fill"] < MIN_FILL:
             result.failures.append(
-                f"typical content fills only {normal['fill']:.0%} of the block's height "
+                f"typical content fills only {math.floor(normal['fill'] * 100)}% of the "
+                f"block's height "
                 f"(at least {MIN_FILL:.0%} needed); add answer space or use a smaller size")
     return result

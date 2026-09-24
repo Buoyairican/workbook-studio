@@ -1333,7 +1333,7 @@ function blockLabPreviewMarkup() {
       const quality = preview.quality[band][trim];
       const image = (preview.previews || []).find((item) => item.band === band && item.trim === trim);
       const failures = quality.failures || [];
-      return `<figure class="block-preview-cell ${failures.length ? 'fails' : 'passes'}">${image ? `<img src="data:image/png;base64,${image.png}" alt="Preview for ages ${safe(band)} on ${safe(trim)}">` : ''}<figcaption><strong>${safe(trim)}</strong> · ${failures.length ? 'Needs work' : 'Prints well'}${quality.fill !== null && quality.fill !== undefined ? ` · ${Math.round(quality.fill * 100)}% filled` : ''}${failures.map((failure) => `<small>${safe(failure)}</small>`).join('')}</figcaption></figure>`;
+      return `<figure class="block-preview-cell ${failures.length ? 'fails' : 'passes'}">${image ? `<img src="data:image/png;base64,${image.png}" alt="Preview for ages ${safe(band)} on ${safe(trim)}">` : ''}<figcaption><strong>${safe(trim)}</strong> · ${failures.length ? 'Needs work' : 'Prints well'}${quality.fill !== null && quality.fill !== undefined ? ` · ${Math.floor(quality.fill * 100)}% filled` : ''}${failures.map((failure) => `<small>${safe(failure)}</small>`).join('')}</figcaption></figure>`;
     }).join('');
     return `<div class="block-preview-row"><h5>${safe(FORMAT_AGE_BANDS[band] || band)}</h5><div class="block-preview-cells">${cells}</div></div>`;
   }).join('');
