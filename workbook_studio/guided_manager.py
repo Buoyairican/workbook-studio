@@ -14,7 +14,7 @@ import inspect
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from .definitions import CategoryDefinition, DefinitionRegistry, StyleDefinition
 from .extension_blocks import BlockRegistry
@@ -97,6 +97,12 @@ class GuidedManager:
         self.base_registry = base_registry
         self._lock = threading.RLock()
         self.diagnostics: dict[str, str] = {}
+        # Validated packages by their exact saved bytes and asset inventory;
+        # validation is deterministic, and the Library asks for every block
+        # each time it opens.
+        self._package_cache: dict[tuple, Any] = {}
+        # While one Library page is assembled, its reads share one snapshot.
+        self._reading = threading.local()
         self.implementation_sha256 = proof_implementation_fingerprint()
 
     def _expected_proof_identity(self, record: dict) -> str | None:
@@ -177,11 +183,18 @@ class GuidedManager:
         }
 
     def _with_picture_activity(self, record: dict) -> dict:
-        enabled = self.format_store.picture_enabled(record["id"], record["version"])
+        enabled = self.picture_enabled(record["id"], record["version"])
         return {**record, "enabled": enabled, "active": enabled}
 
     def picture_enabled(self, definition_id: str, version: int) -> bool:
-        return self.format_store.picture_enabled(definition_id, version)
+        memo = getattr(self._reading, "memo", None)
+        if memo is None:
+            return self.format_store.picture_enabled(definition_id, version)
+        if "pictures" not in memo:
+            memo["pictures"] = self.format_store.picture_states()
+        if (definition_id, version) not in memo["pictures"]:
+            return self.format_store.picture_enabled(definition_id, version)
+        return memo["pictures"][(definition_id, version)]
 
     @staticmethod
     def _ensure_custom_icon_id(icon_id: str) -> None:
@@ -222,7 +235,22 @@ class GuidedManager:
             with self.store.lifecycle_lock():
                 yield
 
+    @contextmanager
+    def _one_snapshot(self) -> Iterator[None]:
+        outer = getattr(self._reading, "memo", None)
+        if outer is None:
+            self._reading.memo = {}
+        try:
+            yield
+        finally:
+            if outer is None:
+                self._reading.memo = None
+
     def catalog(self) -> dict:
+        with self._one_snapshot():
+            return self._catalog()
+
+    def _catalog(self) -> dict:
         try:
             records = self.store.list()
             self.diagnostics.pop("library", None)
@@ -640,6 +668,16 @@ class GuidedManager:
                                      set[tuple[str, int]],
                                      set[tuple[str, int]],
                                  ]:
+        memo = getattr(self._reading, "memo", None)
+        if memo is not None and ("inventory", include_disabled) in memo:
+            return memo[("inventory", include_disabled)]
+        result = self._block_package_inventory_uncached(include_disabled=include_disabled)
+        if memo is not None:
+            memo[("inventory", include_disabled)] = result
+        return result
+
+    def _block_package_inventory_uncached(self, *, include_disabled: bool
+                                          ) -> tuple[set, set, set]:
         assets = self.block_lab_assets(include_disabled=include_disabled)
         icons = {(item["id"], item["version"]) for item in assets["icons"]}
         # ``block_lab_assets`` deliberately presents only one uploaded version
@@ -864,19 +902,35 @@ class GuidedManager:
         """
         from .block_packages import BlockPackageValidationError, validate_block_package
 
-        record = self.store.get("block", definition_id, version)
+        memo = getattr(self._reading, "memo", None)
+        if memo is not None:
+            if "blocks" not in memo:
+                memo["blocks"] = {(item["id"], item["version"]): item
+                                  for item in self.store.list("block")}
+            record = memo["blocks"].get((definition_id, version))
+            if record is None:
+                record = self.store.get("block", definition_id, version)
+        else:
+            record = self.store.get("block", definition_id, version)
         icons, pictures, fonts = self._block_package_inventory(include_disabled=for_existing)
-        try:
-            package = validate_block_package(
-                record["spec"], available_icons=icons, available_pictures=pictures,
-                available_fonts=fonts,
-            )
-        except BlockPackageValidationError as exc:
-            raise _error(
-                "block_package_needs_retest",
-                "This block package is no longer valid for the available assets.",
-                *(f"{item.path}: {item.message}" for item in exc.diagnostics),
-            ) from None
+        cache_key = (definition_id, version, record.get("sha256"),
+                     frozenset(icons), frozenset(pictures), frozenset(fonts))
+        package = self._package_cache.get(cache_key)
+        if package is None:
+            try:
+                package = validate_block_package(
+                    record["spec"], available_icons=icons, available_pictures=pictures,
+                    available_fonts=fonts,
+                )
+            except BlockPackageValidationError as exc:
+                raise _error(
+                    "block_package_needs_retest",
+                    "This block package is no longer valid for the available assets.",
+                    *(f"{item.path}: {item.message}" for item in exc.diagnostics),
+                ) from None
+            if len(self._package_cache) > 2000:
+                self._package_cache.clear()
+            self._package_cache[cache_key] = package
         proof = record.get("proof")
         expected_fields = {
             "schema", "kind", "package_fingerprint",
@@ -1328,6 +1382,10 @@ class GuidedManager:
             return self.store.delete(kind, definition_id, version, approved=True)
 
     def registry(self) -> DefinitionRegistry:
+        with self._one_snapshot():
+            return self._registry()
+
+    def _registry(self) -> DefinitionRegistry:
         from .guided_catalog import compile_category
         from .format_v2_catalog import compile_format_record
 
@@ -1373,6 +1431,10 @@ class GuidedManager:
         return DefinitionRegistry(categories=categories, styles=styles)
 
     def public_catalog(self, registry: DefinitionRegistry) -> dict:
+        with self._one_snapshot():
+            return self._public_catalog(registry)
+
+    def _public_catalog(self, registry: DefinitionRegistry) -> dict:
         catalog = registry.public_catalog()
         try:
             records = self.store.list("category")

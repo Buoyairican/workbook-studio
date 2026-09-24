@@ -34,6 +34,7 @@ from .format_v2_schema import ValidatedFormatV2, validate_format_v2
 from .models import StudioError
 from .picture_assets import PictureMetadata, normalize_picture, picture_license
 from .storage import atomic_write_json
+from .store_cache import FileCache, file_identity, is_leftover_temp, tree_fingerprint
 
 
 KINDS = frozenset({"asset", "font", "format"})
@@ -245,6 +246,9 @@ class FormatV2Store:
         if source.is_symlink():
             raise _error("format_store_path_unsafe", "The V2 library cannot be a linked folder.")
         self.root = source.resolve()
+        # Hot reads (one per picture on every Library load) reuse validated
+        # scans and file bytes until something on disk changes (store_cache).
+        self._cache = FileCache()
 
     def _path(self, *parts: str) -> Path:
         path = self.root.joinpath(*parts)
@@ -361,18 +365,32 @@ class FormatV2Store:
                 temporary.unlink()
 
     def _read_record(self, path: Path) -> tuple[dict[str, Any], bytes]:
+        cached = self._cache.read(path)
+        if cached is not None:
+            return self._parse_record(path, cached[1]), cached[1]
+        identity = file_identity(path)
         if not path.is_file() or path.is_symlink():
             raise _error("format_store_corrupt", "A V2 definition is missing or redirected.", str(path))
         try:
             if path.stat().st_size > MAX_DEFINITION_BYTES:
                 raise ValueError("definition exceeds the size limit")
             raw = path.read_bytes()
+        except (OSError, ValueError) as exc:
+            raise _error("format_store_corrupt", "A V2 definition is damaged.", f"{path}: {exc}") from None
+        data = self._parse_record(path, raw)
+        if identity is not None and identity == file_identity(path):
+            self._cache.remember(path, identity, raw)
+        return data, raw
+
+    @staticmethod
+    def _parse_record(path: Path, raw: bytes) -> dict[str, Any]:
+        try:
             data = json.loads(
                 raw.decode("utf-8"),
                 object_pairs_hook=_reject_duplicate_keys,
                 parse_constant=_reject_constant,
             )
-        except (OSError, UnicodeError, ValueError) as exc:
+        except (UnicodeError, ValueError) as exc:
             raise _error("format_store_corrupt", "A V2 definition is damaged.", f"{path}: {exc}") from None
         if (not isinstance(data, dict) or set(data) != {
                 "schema", "kind", "id", "version", "label", "spec"}
@@ -383,7 +401,7 @@ class FormatV2Store:
         if (not isinstance(data.get("label"), str) or not data["label"].strip()
                 or len(data["label"]) > 160):
             raise _error("format_store_corrupt", "A V2 definition is damaged.", str(path))
-        return data, raw
+        return data
 
     def _scan(self, kind: str | None = None) -> dict[tuple[str, str, int], Path]:
         if kind is not None and kind not in KINDS:
@@ -403,6 +421,8 @@ class FormatV2Store:
                         or not id_dir.is_dir() or id_dir.is_symlink()):
                     raise _error("format_store_corrupt", "The V2 definitions folder is damaged.", str(id_dir))
                 for path in id_dir.iterdir():
+                    if is_leftover_temp(path.name):
+                        continue
                     match = _VERSION_FILE.fullmatch(path.name)
                     if not match or not path.is_file() or path.is_symlink():
                         raise _error("format_store_corrupt", "A V2 definition file is damaged.", str(path))
@@ -424,6 +444,8 @@ class FormatV2Store:
             raise _error("format_store_corrupt", "The V2 tombstone folder is unsafe.")
         result: dict[int, str] = {}
         for path in folder.iterdir():
+            if is_leftover_temp(path.name):
+                continue
             match = _VERSION_FILE.fullmatch(path.name)
             if not match or not path.is_file() or path.is_symlink():
                 raise _error("format_store_corrupt", "A V2 tombstone is damaged.", str(path))
@@ -461,6 +483,17 @@ class FormatV2Store:
         the raw scan to finish cleanup. A mismatched marker still means the
         store is corrupt rather than authorizing deletion of changed bytes.
         """
+        fingerprint = tree_fingerprint(self.root, ("definitions", "tombstones"), 2)
+        cached = self._cache.result(("checked", kind), fingerprint)
+        if cached is not None:
+            return dict(cached)
+        result = self._checked_definitions_uncached(kind)
+        self._cache.store_result(("checked", kind), fingerprint, dict(result))
+        return result
+
+    def _checked_definitions_uncached(
+            self, kind: str | None = None,
+    ) -> dict[tuple[str, str, int], Path]:
         definitions = self._scan(kind)
         tombstone_cache: dict[tuple[str, str], dict[int, str]] = {}
         hidden: set[tuple[str, str, int]] = set()
@@ -721,7 +754,18 @@ class FormatV2Store:
         Versions created before availability receipts existed remain enabled
         by default. The definition and content-addressed blob stay untouched.
         """
-        record = self.get("asset", definition_id, version)
+        return self._picture_state(self.get("asset", definition_id, version))
+
+    def picture_states(self) -> dict[tuple[str, int], bool]:
+        """Every workbook picture's visibility, read in one pass."""
+        return {
+            (record["id"], record["version"]): self._picture_state(record)
+            for record in self.list("asset")
+            if record.get("spec", {}).get("purpose") == "workbook-picture"
+        }
+
+    def _picture_state(self, record: dict[str, Any]) -> bool:
+        definition_id, version = record["id"], record["version"]
         if record.get("spec", {}).get("purpose") != "workbook-picture":
             raise _error("picture_not_found", "That workbook picture is not installed.")
         path = self._picture_state_path(definition_id, version)

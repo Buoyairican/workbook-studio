@@ -18,6 +18,7 @@ from typing import Any, Iterator
 
 from .models import StudioError
 from .storage import atomic_write_json
+from .store_cache import FileCache, file_identity, is_leftover_temp, tree_fingerprint
 
 
 KINDS = frozenset({"icon", "block", "category"})
@@ -99,6 +100,13 @@ class GuidedStore:
         if source.is_symlink():
             raise _error("library_path_unsafe", "The definition library cannot be a linked folder.")
         self.root = source.resolve()
+        # Reading the library is hot: the Studio Library page asks for every
+        # record many times.  Files are re-read, and the validated index
+        # rebuilt, only when something on disk changed (see store_cache).
+        self._cache = FileCache()
+
+    def _fingerprint(self) -> tuple | None:
+        return tree_fingerprint(self.root, ("definitions", "tombstones", "state", "receipts"), 2)
 
     def _path(self, *parts: str) -> Path:
         path = self.root.joinpath(*parts)
@@ -192,6 +200,27 @@ class GuidedStore:
             yield
 
     def _read_json(self, path: Path) -> tuple[dict[str, Any], bytes]:
+        cached = self._cache.read(path)
+        if cached is not None:
+            return self._parse(path, cached[1]), cached[1]
+        identity = file_identity(path)
+        data, raw = self._read_json_uncached(path)
+        if identity is not None and identity == file_identity(path):
+            self._cache.remember(path, identity, raw)
+        return data, raw
+
+    def _parse(self, path: Path, raw: bytes) -> dict[str, Any]:
+        try:
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys,
+                              parse_constant=_reject_constant)
+        except (UnicodeError, ValueError) as exc:
+            raise _error("library_corrupt", "A definition library file is damaged.", f"{path}: {exc}") from None
+        if not isinstance(data, dict):
+            raise _error("library_corrupt", "A definition library file is damaged.",
+                         f"{path}: expected a JSON object")
+        return data
+
+    def _read_json_uncached(self, path: Path) -> tuple[dict[str, Any], bytes]:
         path = self._path(*path.relative_to(self.root).parts)
         if not path.is_file() or path.is_symlink():
             raise _error("library_corrupt", "A definition library file is missing or redirected.", str(path))
@@ -225,6 +254,8 @@ class GuidedStore:
                     raise _error("library_corrupt", "A definition library folder is damaged.", str(id_dir))
                 self._path(folder, kind_dir.name, id_dir.name)
                 for path in id_dir.iterdir():
+                    if is_leftover_temp(path.name):
+                        continue
                     match = _VERSION_FILE.fullmatch(path.name)
                     if not match or not path.is_file() or path.is_symlink():
                         raise _error("library_corrupt", "A definition library file is damaged.", str(path))
@@ -237,6 +268,16 @@ class GuidedStore:
 
     def _index(self, *, pending_delete: tuple[str, str, int] | None = None
                ) -> tuple[dict, dict, dict, dict]:
+        fingerprint = self._fingerprint() if pending_delete is None else None
+        cached = self._cache.result("index", fingerprint)
+        if cached is not None:
+            return tuple(dict(part) for part in cached)
+        result = self._index_uncached(pending_delete=pending_delete)
+        self._cache.store_result("index", fingerprint, tuple(dict(part) for part in result))
+        return result
+
+    def _index_uncached(self, *, pending_delete: tuple[str, str, int] | None = None
+                        ) -> tuple[dict, dict, dict, dict]:
         definitions = self._scan("definitions")
         tombstones = self._scan("tombstones")
         states = self._scan("state")
