@@ -17,7 +17,6 @@ from workbook_studio import classic_blocks as classic
 from workbook_studio.block_components import COMPONENT_FIELDS, COMPONENT_HELP, COMPONENT_TYPES
 from workbook_studio.block_packages import BlockPackageValidationError, validate_block_package
 from workbook_studio.guided_manager import GuidedManager
-from workbook_studio.models import StudioError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import component_kit  # noqa: E402
