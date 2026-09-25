@@ -128,9 +128,10 @@ function renderProject() {
   const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified, versioned copy is saved on this PC. A new build never replaces an older one.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
   $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions">${project.managed ? '<button class="button" id="fork-book" type="button">Fork with another category</button>' : ''}<button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
     <div class="summary-grid"><div class="summary-item"><span>Author</span><strong>${safe(project.author || '—')}</strong></div><div class="summary-item"><span>Generation</span><strong>${project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book'}</strong></div><div class="summary-item"><span>Stages done</span><strong>${completed} of ${stages.length}</strong></div><div class="summary-item"><span>Content batches</span><strong>${content?.completed || 0} of ${content?.total || 0}</strong></div></div>
-    ${pdf}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
+    ${titlePanel(project)}${pdf}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
     <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>`;
   $('#refresh-project').addEventListener('click', () => openProject(project.id));
+  $('#title-pdf-file')?.addEventListener('change', (event) => uploadTitlePdf(event.target.files?.[0]));
   $('#fork-book')?.addEventListener('click', showForkForm);
   $('#open-output-folder')?.addEventListener('click', async () => {
     try { await api(`/api/projects/${encodeURIComponent(project.id)}/open-folder`, {method:'POST'}); toast('Output folder opened.'); }
@@ -144,6 +145,32 @@ function renderProject() {
   renderSidebar();
 }
 
+const TRIM_LABELS = {'6x9':'6 × 9 inches', '8.5x11':'8.5 × 11 inches'};
+function titlePanel(project) {
+  const status = state.titlePdf;
+  if (!project.managed || !status?.required) return '';
+  const size = TRIM_LABELS[status.trim] || status.trim;
+  const rules = `One page, exactly ${safe(size)} (this book's page size), with all fonts embedded. Studio puts a blank page after it and a blank page at the end of the book.`;
+  const picker = `<div class="button-row"><input id="title-pdf-file" type="file" accept=".pdf,application/pdf" class="hidden"><label class="button ${status.uploaded ? '' : 'button-primary'}" for="title-pdf-file" id="title-pdf-choose">${status.uploaded ? 'Replace title page' : 'Upload title page PDF'}</label>${status.uploaded ? `<a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/title-pdf/file" target="_blank" rel="noopener noreferrer">View title page ↗</a>` : ''}</div>`;
+  return status.uploaded
+    ? `<section class="title-pdf-card card title-pdf-ready"><span class="eyebrow">TITLE PAGE</span><h3>✓ Title page uploaded</h3><p>${rules}</p>${picker}</section>`
+    : `<section class="title-pdf-card card title-pdf-missing"><span class="eyebrow">TITLE PAGE · REQUIRED</span><h3>Upload this book's title page</h3><p>The first page of the book is your own PDF. ${rules}</p>${picker}</section>`;
+}
+async function uploadTitlePdf(file) {
+  const project = state.current; if (!project || !file) return;
+  const label = $('#title-pdf-choose'); if (label) label.textContent = 'Checking the title page…';
+  try {
+    state.titlePdf = await api(`/api/projects/${encodeURIComponent(project.id)}/title-pdf`, {method:'POST', body:file, raw:true});
+    state.current = await api(`/api/projects/${encodeURIComponent(project.id)}`);
+    renderProject();
+    toast('Title page saved. It will be the first page of the PDF.');
+  } catch (error) {
+    renderProject();
+    state.lastAction = '#title-pdf-choose';
+    state.inlineError = {selector:'#title-pdf-choose', message:error.message, kind:'error'};
+    placeInlineMessage();
+  }
+}
 function stageCard(stage, index, managed) {
   const expandable = managed && !['details'].includes(stage.stage) && !['locked','skipped'].includes(stage.state);
   const open = state.openStage === stage.stage && expandable;
@@ -177,6 +204,7 @@ function buildBody(stage) {
   const running = !!state.job || (!!state.generationJob && state.generationJob.projectId === state.current.id);
   return `<div class="instruction"><strong>Final quality check</strong>Studio rechecks all JSON, fits the layout, exports a PDF, and checks the page count, trim, fonts, and print margins. It keeps previous PDFs safe.</div>
     ${repairBody(running)}
+    ${state.titlePdf?.required && !state.titlePdf.uploaded ? '<div class="notice notice-info">Upload the title page PDF first: use the Title page card at the top of this page.</div>' : ''}
     <button class="button button-primary" id="${state.repair ? 'retry-pdf' : 'start-build'}" type="button" ${running || stage.state === 'locked' ? 'disabled' : ''}>${running ? 'Building…' : state.repair ? 'Try PDF again' : projectPdfLabel()}</button>
     <div id="build-progress" class="${state.job ? '' : 'hidden'}"><div class="progress-track"><div class="progress-fill" id="progress-fill" style="width:8%"></div></div><p id="progress-message">Preparing the build…</p></div>
     <div class="notice notice-error ${state.buildNotice ? '' : 'hidden'}" id="error-build" role="alert">${safe(state.buildNotice)}</div>`;
@@ -648,6 +676,8 @@ async function openProject(id) {
     const generationSaved = sessionStorage.getItem('studio-generation-job-' + id);
     state.generationJob = generationSaved ? {id:generationSaved, projectId:id} : null;
     await fetchRepair(id);
+    try { state.titlePdf = await api(`/api/projects/${encodeURIComponent(id)}/title-pdf`); }
+    catch { state.titlePdf = null; }
     if (state.repair) state.openStage = 'build';
     renderProject();
     if (state.current.generation_mode === 'api') await loadKeyStatus();
@@ -956,12 +986,13 @@ function formatProgressionPhases(draft) {
   ];
   return draft.progression.phases;
 }
-// Screen order: Basics, Blocks, Title page, Progression, Review.  There is
-// no resources step: the chosen blocks decide which icons and pictures the
-// format carries, and fonts sit with the colours on Review.  The step bodies
-// keep their original numbers (3 = blocks, 6 = review).
-const FORMAT_STEP_BODY = [0, 1, 3, 4, 5, 6];
-const FORMAT_STEP_NAMES = ['Basics','Blocks','Title page','Progression','Review'];
+// Screen order: Basics, Blocks, Progression, Review.  There is no resources
+// step (the chosen blocks decide the icons and pictures; fonts sit with the
+// colours on Review) and no title-page step (every book uploads its own
+// title-page PDF when it is made).  The step bodies keep their original
+// numbers (3 = blocks, 5 = progression, 6 = review).
+const FORMAT_STEP_BODY = [0, 1, 3, 5, 6];
+const FORMAT_STEP_NAMES = ['Basics','Blocks','Progression','Review'];
 function resourcesAvailable(item) {
   // Every exact icon, picture and font version the block pins is installed
   // and switched on; otherwise the block cannot be offered.
@@ -1068,7 +1099,7 @@ function formatV2StepBody(step, draft) {
     return `<fieldset class="format-fieldset"><legend>How should difficulty change?</legend>${modes.map((mode) => `<label class="format-mode"><input type="radio" name="format-progression-mode" value="${mode.id}" ${draft.progression.mode === mode.id ? 'checked' : ''}><span><strong>${mode.name}</strong><small>${mode.help}</small></span></label>`).join('')}</fieldset>${custom}`;
   }
   const payload = buildFormatV2Payload(draft);
-  return `<div class="format-review"><div class="format-protection"><strong>Existing books remain unchanged.</strong><span>Activation creates an immutable version. Books already created stay pinned to the exact format, blocks, icons, pictures, fonts, and title assets they used.</span><span>New versions use the current page design: every activity page prints its section title and page number, and the book opens with the full copyright page, a complete table of contents, and the introduction.</span></div>${fontPanel(catalog, draft)}<div class="form-grid"><label class="field">Heading color<input id="format-heading-color" type="color" value="${safe(draft.theme.heading_color)}"></label><label class="field">Rule color<input id="format-rule-color" type="color" value="${safe(draft.theme.rule_color)}"></label><label class="field">Accent color<input id="format-accent-color" type="color" value="${safe(draft.theme.accent_color)}"></label><label class="field">Space between blocks (points)<input id="format-slot-padding" type="number" min="0" max="18" step="1" value="${safe(draft.page.slot_padding_pt)}"></label><label class="field">Block frame<select id="format-block-style">${Object.entries(FORMAT_BLOCK_STYLES).map(([style,label]) => `<option value="${safe(style)}" ${(draft.theme.block_style || 'card') === style ? 'selected' : ''}>${safe(label)}</option>`).join('')}</select></label></div><dl class="format-summary"><div><dt>Print sizes</dt><dd>${safe(draft.trims.join(', '))}</dd></div><div><dt>Reader age</dt><dd>${safe(FORMAT_AGE_BANDS[draft.page.age_band || '7-9'])}</dd></div><div><dt>Resources (added from your blocks)</dt><dd>${draft.icons.length} icons · ${(draft.pictures || []).length} pictures · 2 fonts</dd></div><div><dt>Activities</dt><dd>${draft.blocks.length} block${draft.blocks.length === 1 ? '' : 's'}</dd></div><div><dt>Title</dt><dd>${safe(draft.title.mode === 'pdf' ? 'Uploaded PDF per trim' : draft.title.template)}</dd></div><div><dt>Progression</dt><dd>${safe(draft.progression.mode.replaceAll('-',' '))}</dd></div></dl><details><summary>Technical manifest preview</summary><pre>${safe(JSON.stringify(payload.spec,null,2))}</pre></details><button class="button button-primary format-activate" id="format-v2-activate" type="button" data-task-key="format-publish:${safe(draft.id)}">Run private print test & activate</button></div>`;
+  return `<div class="format-review"><div class="format-protection"><strong>Existing books remain unchanged.</strong><span>Activation creates an immutable version. Books already created stay pinned to the exact format, blocks, icons, pictures, fonts, and title assets they used.</span><span>New versions use the current page design: every activity page prints its section title and page number, and the book opens with the full copyright page, a complete table of contents, and the introduction.</span></div>${fontPanel(catalog, draft)}<div class="form-grid"><label class="field">Heading color<input id="format-heading-color" type="color" value="${safe(draft.theme.heading_color)}"></label><label class="field">Rule color<input id="format-rule-color" type="color" value="${safe(draft.theme.rule_color)}"></label><label class="field">Accent color<input id="format-accent-color" type="color" value="${safe(draft.theme.accent_color)}"></label><label class="field">Space between blocks (points)<input id="format-slot-padding" type="number" min="0" max="18" step="1" value="${safe(draft.page.slot_padding_pt)}"></label><label class="field">Block frame<select id="format-block-style">${Object.entries(FORMAT_BLOCK_STYLES).map(([style,label]) => `<option value="${safe(style)}" ${(draft.theme.block_style || 'card') === style ? 'selected' : ''}>${safe(label)}</option>`).join('')}</select></label></div><dl class="format-summary"><div><dt>Print sizes</dt><dd>${safe(draft.trims.join(', '))}</dd></div><div><dt>Reader age</dt><dd>${safe(FORMAT_AGE_BANDS[draft.page.age_band || '7-9'])}</dd></div><div><dt>Resources (added from your blocks)</dt><dd>${draft.icons.length} icons · ${(draft.pictures || []).length} pictures · 2 fonts</dd></div><div><dt>Activities</dt><dd>${draft.blocks.length} block${draft.blocks.length === 1 ? '' : 's'}</dd></div><div><dt>Title page</dt><dd>Each book uploads its own PDF · blank page after it · blank last page</dd></div><div><dt>Progression</dt><dd>${safe(draft.progression.mode.replaceAll('-',' '))}</dd></div></dl><details><summary>Technical manifest preview</summary><pre>${safe(JSON.stringify(payload.spec,null,2))}</pre></details><button class="button button-primary format-activate" id="format-v2-activate" type="button" data-task-key="format-publish:${safe(draft.id)}">Run private print test & activate</button></div>`;
 }
 function formatPhaseEditor(phase, index, draft) {
   const selected = new Set(phase.block_ids || []);
@@ -1078,7 +1109,7 @@ function formatV2WizardEditor() {
   const draft = formatV2Draft(), step = state.formatV2Wizard.step;
   const names = FORMAT_STEP_NAMES;
   const back = editingLibrary() ? '<button class="button button-small editor-back" id="format-v2-exit" type="button">← Back to formats</button>' : '';
-  return `<section class="card library-editor format-wizard">${back}<span class="eyebrow">BOOK FORMAT BUILDER</span><h2>${draft.id ? `New protected version of ${safe(draft.label || draft.id)}` : 'Create a Book Format'}</h2><p>Build the inside of a book in five guided steps. Studio blocks missing assets and print problems before activation. Existing books stay pinned to their exact format version.</p><ol class="format-steps">${names.map((name,index) => `<li class="${index + 1 === step ? 'current' : index + 1 < step ? 'done' : ''}"><span>${index + 1 < step ? '✓' : index + 1}</span>${safe(name)}</li>`).join('')}</ol><form id="format-v2-form" data-step="${step}">${formatV2StepBody(step,draft)}<div class="format-wizard-actions">${step > 1 ? '<button class="button" id="format-v2-back" type="button">← Back</button>' : '<span></span>'}${step < names.length ? '<button class="button button-primary" id="format-v2-next" type="button">Continue →</button>' : ''}</div></form></section>`;
+  return `<section class="card library-editor format-wizard">${back}<span class="eyebrow">BOOK FORMAT BUILDER</span><h2>${draft.id ? `New protected version of ${safe(draft.label || draft.id)}` : 'Create a Book Format'}</h2><p>Build the inside of a book in four guided steps. Each book made with it asks for its own title-page PDF. Studio blocks missing assets and print problems before activation. Existing books stay pinned to their exact format version.</p><ol class="format-steps">${names.map((name,index) => `<li class="${index + 1 === step ? 'current' : index + 1 < step ? 'done' : ''}"><span>${index + 1 < step ? '✓' : index + 1}</span>${safe(name)}</li>`).join('')}</ol><form id="format-v2-form" data-step="${step}">${formatV2StepBody(step,draft)}<div class="format-wizard-actions">${step > 1 ? '<button class="button" id="format-v2-back" type="button">← Back</button>' : '<span></span>'}${step < names.length ? '<button class="button button-primary" id="format-v2-next" type="button">Continue →</button>' : ''}</div></form></section>`;
 }
 function itemAttention(kind, item) {
   // Orange: needs a new print test before new designs can use it.
@@ -1465,17 +1496,8 @@ async function uploadFormatTitlePdf(trim) {
 }
 function buildFormatV2Payload(draft) {
   const ref = (key) => { const [id,version] = key.split('@'); return {id,version:Number(version)}; };
-  const assets = [], title = {mode:draft.title.mode};
-  if (draft.title.mode === 'dynamic') {
-    title.template = draft.title.template; title.show_author = draft.title.show_author !== false;
-    if (draft.title.hero) { assets.push({key:'title-hero',ref:ref(draft.title.hero)}); title.hero_asset = 'title-hero'; }
-  } else {
-    title.pages = {};
-    draft.trims.forEach((trim) => {
-      const key = draft.title.pdfs[trim];
-      if (key) { assets.push({key:`title-${trim === '6x9' ? 'small' : 'large'}`,ref:ref(key)}); title.pages[trim] = ref(key); }
-    });
-  }
+  // Every book made with a new format version uploads its own title page.
+  const assets = [], title = {mode:'book-pdf'};
   const blocks = draft.blocks.map((key) => ({ref:ref(key),allowed_units:[blockUnits(findV2Record('blocks',key))]}));
   return {id:draft.id,label:draft.label,spec:{
     schema_version:2, description:draft.description, supported_trims:[...draft.trims], assets,

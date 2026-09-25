@@ -882,6 +882,35 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 raise HTTPException(status_code=404, detail="Job not found.")
             return dict(jobs[job_id])
 
+    @app.get("/api/projects/{project_id}/title-pdf")
+    def title_pdf_status(project_id: str):
+        return JSONResponse(service.title_pdf_status(project_id),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/projects/{project_id}/title-pdf")
+    async def upload_title_pdf(project_id: str, request: Request):
+        """Save this book's own one-page title PDF after the print checks."""
+        from .format_v2_assets import MAX_TITLE_PDF_BYTES
+
+        raw = await _limited_body(request, MAX_TITLE_PDF_BYTES)
+        with job_lock:
+            if any(job["project_id"] == project_id and job["state"] in ("queued", "running")
+                   for job in jobs.values()):
+                raise StudioError("repair_busy",
+                                  "Wait for the PDF to finish before changing the title page.")
+        status = await run_in_threadpool(service.save_title_pdf, project_id, raw)
+        return JSONResponse(status, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/projects/{project_id}/title-pdf/file")
+    def title_pdf_file(project_id: str):
+        path = service.title_pdf_path(project_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail="No title page has been uploaded yet.")
+        return FileResponse(path, media_type="application/pdf",
+                            content_disposition_type="inline", filename="title-page.pdf",
+                            headers={"Cache-Control": "no-store",
+                                     "X-Content-Type-Options": "nosniff"})
+
     @app.get("/api/projects/{project_id}/pdf")
     def pdf(project_id: str):
         path = service.latest_pdf(project_id)

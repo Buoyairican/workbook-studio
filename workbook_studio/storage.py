@@ -101,6 +101,24 @@ def atomic_write_text(path: Path, text: str, *, replace: bool = True) -> None:
             temporary.unlink()
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Replace a file with ``data`` in one step, so a crash leaves old or new."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
 def atomic_write_json(path: Path, value: dict, *, replace: bool = True) -> None:
     atomic_write_text(
         path,
