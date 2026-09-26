@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 import json
 import secrets
+import sys
 import os
 import threading
 import time
@@ -949,6 +950,29 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    @app.post("/api/claude-project/export")
+    def export_claude_project():
+        """Write the Claude Project files next to the books folder and open it."""
+        from .project_export import export
+
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        try:
+            folder = export(manager=manager)
+        except OSError as exc:
+            raise StudioError("claude_export_failed", "The Claude Project files could not be saved.",
+                              details=(str(exc),)) from None
+        opened = False
+        if sys.platform.startswith("win"):
+            try:
+                os.startfile(str(folder))
+                opened = True
+            except OSError:
+                pass
+        return {"folder": str(folder), "opened": opened,
+                "files": sorted(path.name for path in folder.iterdir() if path.is_file())}
 
     @app.post("/api/projects/{project_id}/open-folder")
     def open_output_folder(project_id: str):

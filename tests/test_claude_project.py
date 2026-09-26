@@ -53,3 +53,31 @@ def test_library_export_lists_blocks_pictures_and_missing_ready_made_blocks(tmp_
                      "studio-guide.md"]
     assert (folder / "paste-into-instructions.md").read_text(encoding="utf-8") == \
         project_export.INSTRUCTIONS.read_text(encoding="utf-8")
+
+
+def test_studio_library_button_exports_next_to_the_books_folder(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    from test_workbook_webapp import request, running_app
+
+    books = tmp_path / "books"
+    with running_app(books) as base:
+        status, _ = request(base, "/api/claude-project/export", method="POST")
+        assert status == 403                              # needs the Studio window's token
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page()
+                page.goto(base, wait_until="networkidle")
+                page.locator("#open-library").click()
+                page.locator("#claude-export").click()
+                result = page.locator("#claude-export-result")
+                result.locator("strong").wait_for()
+                assert "Claude Project files saved" in result.inner_text()
+                assert "paste-into-instructions.md" in result.inner_text()
+                assert str(tmp_path / "Claude Project Files") in result.inner_text()
+            finally:
+                browser.close()
+    folder = tmp_path / "Claude Project Files"
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "README.txt", "my-studio-library.md", "paste-into-instructions.md", "studio-guide.md"]
