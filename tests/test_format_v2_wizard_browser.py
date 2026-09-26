@@ -132,7 +132,7 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
             assert payload["spec"]["page_model"]["layout_revision"] == 2
             assert payload["spec"]["page_model"]["age_band"] == "7-9"
             # ...and blocks that grow to fill their space on the page.
-            assert payload["spec"]["page_model"]["block_fit"] == "fill"
+            assert payload["spec"]["page_model"]["block_fit"] == "fill-2"
             assert payload["spec"]["theme"]["block_style"] == "card"
             assert [phase["difficulty"] for phase in payload["spec"]["progression"]["phases"]] == [1, 3, 5]
         finally:

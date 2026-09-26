@@ -44,13 +44,17 @@ def _assert_code(code: str, call) -> None:
     assert error.value.code == code
 
 
-def test_picture_is_contained_centered_and_metadata_free_without_upscaling():
+def test_picture_is_trimmed_centred_filled_and_metadata_free():
     original = _png(metadata=True)
     result = normalize_picture(original)
     assert result.metadata.source_width_pixels == 1254
     assert result.metadata.source_height_pixels == 900
-    assert result.metadata.rendered_width_pixels == 1024
-    assert result.metadata.rendered_height_pixels == 735
+    # The 418 x 450 drawing loses its empty surround and fills the canvas
+    # less a 16px margin, keeping its shape.
+    assert result.metadata.rendered_width_pixels == 921
+    assert result.metadata.rendered_height_pixels == 992
+    assert result.metadata.content_bbox_pixels == (51, 16, 972, 1008)
+    assert "low_resolution" in result.metadata.warnings
     assert (result.metadata.canvas_width_pixels,
             result.metadata.canvas_height_pixels) == (1024, 1024)
     assert result.png.startswith(b"\x89PNG\r\n\x1a\n")
@@ -64,8 +68,9 @@ def test_picture_is_contained_centered_and_metadata_free_without_upscaling():
 
     small = normalize_picture(_png((512, 512)))
     assert (small.metadata.rendered_width_pixels,
-            small.metadata.rendered_height_pixels) == (512, 512)
-    assert small.metadata.content_bbox_pixels[0] >= 256
+            small.metadata.rendered_height_pixels) == (663, 992)
+    left, top, right, bottom = small.metadata.content_bbox_pixels
+    assert (top, 1024 - bottom) == (16, 16) and abs(left - (1024 - right)) <= 1
 
 
 def test_picture_rejects_disguised_opaque_empty_faint_and_oversize_uploads():
@@ -191,6 +196,8 @@ def test_real_user_cat_picture_normalizes_when_fixture_is_present():
     result = normalize_picture(sample.read_bytes())
     assert result.metadata.source_width_pixels == 1254
     assert result.metadata.source_height_pixels == 1254
-    assert result.metadata.rendered_width_pixels == 1024
-    assert result.metadata.rendered_height_pixels == 1024
-    assert result.metadata.content_bbox_pixels == (205, 35, 834, 995)
+    # The cat keeps its shape and is centred, filling the canvas height.
+    assert result.metadata.rendered_width_pixels == 651
+    assert result.metadata.rendered_height_pixels == 992
+    assert result.metadata.content_bbox_pixels == (186, 16, 837, 1008)
+    assert result.metadata.warnings == ()

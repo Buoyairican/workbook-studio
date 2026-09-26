@@ -702,17 +702,23 @@ class GuidedManager:
 
     @staticmethod
     def _proof_block_package(package, *, previews: bool = False,
-                             require_fit: bool = True) -> dict:
+                             require_fit: bool = True, new_block: bool = False) -> dict:
         """Print-test a package in its exact slot at every age band and trim.
 
         The longest allowed content (maximum fixture) must fit, and both it and
         typical content (normal fixture) must pass the print-quality checks in
         ``block_quality``: not too empty, no text below the band's smallest
-        size, no squeezed pictures, no overlapping marks, even answer boxes.
+        size, no squeezed pictures, no overlapping marks, even answer boxes,
+        and, for a block being added (``new_block``), no row broken onto a
+        second line and no character the book font (Comic Neue, the default
+        every format can use) cannot print.  A retest of a block already in
+        the library skips those two, so it keeps the reader ages it had.
         The report lists the bands the block passes on both trims; a block
         that passes none is refused.  With ``previews`` the report also holds a
         PNG of typical content for every band and trim, for Block Lab's preview.
         """
+        from fontTools.ttLib import TTFont
+
         from kidsbook import config as C
         from kidsbook.fit import browser
 
@@ -750,6 +756,10 @@ class GuidedManager:
             f"src:url(data:font/ttf;base64,{base64.b64encode((C.FONT_DIR / name).read_bytes()).decode('ascii')})"
             f" format('truetype')}}"
             for weight, name in ((400, "ComicNeue-Regular.ttf"), (700, "ComicNeue-Bold.ttf")))
+        font_characters: set[int] = set()
+        for name in ("ComicNeue-Regular.ttf", "ComicNeue-Bold.ttf"):
+            with TTFont(C.FONT_DIR / name, lazy=True) as face:
+                font_characters.update(face.getBestCmap() or {})
         trims = ("6x9", "8.5x11")
         measured: dict[str, dict] = {}
         quality: dict[str, dict] = {}
@@ -787,7 +797,9 @@ class GuidedManager:
                             images.append({"band": band, "trim": trim_name,
                                            "png": base64.b64encode(png).decode("ascii")})
                     verdict = assess(results["maximum"], results["normal"],
-                                     caption_pt=sizes.fonts["caption"])
+                                     caption_pt=sizes.fonts["caption"],
+                                     check_rows=new_block,
+                                     font_characters=font_characters if new_block else None)
                     quality[band][trim_name] = {"fill": verdict.fill,
                                                 "failures": verdict.failures}
                     if band == DEFAULT_AGE_BAND:
@@ -846,7 +858,8 @@ class GuidedManager:
         and the reasons, so the problem can be seen and sent back to the AI.
         """
         package = self._new_block_package(payload)
-        proof = self._proof_block_package(package, previews=True, require_fit=False)
+        proof = self._proof_block_package(package, previews=True, require_fit=False,
+                                          new_block=True)
         return {
             "id": package.id, "version": package.version, "label": package.label,
             "size": package.size, "units": package.units, "fingerprint": package.fingerprint,
@@ -874,7 +887,7 @@ class GuidedManager:
                     f"This package says version {package.version}, but {package.id} must be version {expected}.",
                     "Generate a fresh prompt so the model receives the correct version.",
                 )
-            proof = self._proof_block_package(package)
+            proof = self._proof_block_package(package, new_block=True)
             proof_evidence = {
                 "schema": 1,
                 "kind": "workbook-block-private-proof",

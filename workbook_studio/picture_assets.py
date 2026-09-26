@@ -2,8 +2,10 @@
 
 Pictures are deliberately separate from the small, SVG-only icon system.  An
 accepted upload is decoded as a real PNG and re-encoded as a metadata-free
-RGBA PNG on a transparent 1024px square canvas.  The original upload is never
-used by a renderer.
+RGBA PNG on a transparent 1024px square canvas.  Empty transparent space
+around the drawing is trimmed first and the drawing is scaled, keeping its
+shape, to fill the canvas less a thin margin, so it fills the square picture
+box a block prints it in.  The original upload is never used by a renderer.
 """
 from __future__ import annotations
 
@@ -24,6 +26,12 @@ MAX_PICTURE_BYTES = 16 * MIB
 MAX_PICTURE_DIMENSION = 8192
 MAX_PICTURE_PIXELS = 25_000_000
 MIN_PICTURE_DIMENSION = 256
+# Transparent space kept around a trimmed drawing, so thick outlines are never
+# cut and the drawing does not touch its picture box.
+PICTURE_MARGIN_PIXELS = 16
+# A drawing smaller than this (its longest side, in source pixels) is enlarged
+# more than 2x to fill the canvas and may print soft.
+LOW_RESOLUTION_PIXELS = 512
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PNG_MIME_TYPES = frozenset({"image/png", "application/octet-stream"})
 PICTURE_LICENSES = frozenset({
@@ -183,7 +191,7 @@ def _picture_metrics(image: Image.Image) -> tuple[tuple[int, int, int, int], flo
 
 
 def normalize_picture(value: bytes | bytearray | memoryview | str) -> NormalizedPicture:
-    """Validate and normalize one transparent PNG without distortion/upscaling."""
+    """Validate and normalize one transparent PNG: trimmed, centred, never distorted."""
     raw = _decode_png(value)
     source = _open_png(raw)
     try:
@@ -201,10 +209,23 @@ def normalize_picture(value: bytes | bytearray | memoryview | str) -> Normalized
         raise _invalid("opaque_background", "Export the picture with a transparent background.")
 
     source_width, source_height = rgba.size
-    scale = min(1.0, PICTURE_CANVAS_PIXELS / source_width,
-                PICTURE_CANVAS_PIXELS / source_height)
-    rendered_width = max(1, round(source_width * scale))
-    rendered_height = max(1, round(source_height * scale))
+    # Trim the empty transparent space around the drawing.
+    content = rgba.getchannel("A").point(lambda value: 255 if value >= 8 else 0).getbbox()
+    if content is None:
+        rgba.close()
+        raise _invalid("invisible", "The PNG is fully transparent.")
+    if content[2] - content[0] < 16 or content[3] - content[1] < 16:
+        rgba.close()
+        raise _invalid("no_useful_subject", "The visible picture is too small to print reliably.")
+    if content != (0, 0, source_width, source_height):
+        trimmed = rgba.crop(content)
+        rgba.close()
+        rgba = trimmed
+    content_width, content_height = rgba.size
+    room = PICTURE_CANVAS_PIXELS - 2 * PICTURE_MARGIN_PIXELS
+    scale = min(room / content_width, room / content_height)
+    rendered_width = max(1, round(content_width * scale))
+    rendered_height = max(1, round(content_height * scale))
     if (rendered_width, rendered_height) != rgba.size:
         resized = rgba.resize((rendered_width, rendered_height), Image.Resampling.LANCZOS)
         rgba.close()
@@ -217,6 +238,8 @@ def normalize_picture(value: bytes | bytearray | memoryview | str) -> Normalized
 
     bbox, ink, visible, translucent = _picture_metrics(canvas)
     warning_codes: list[str] = []
+    if max(content_width, content_height) < LOW_RESOLUTION_PIXELS:
+        warning_codes.append("low_resolution")
     if ink > 45.0:
         warning_codes.append("high_ink_coverage")
     if visible < 4.0:

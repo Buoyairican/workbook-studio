@@ -58,7 +58,7 @@ def simple_package(*, version: int = 1, size: str = "one_third") -> dict:
 def test_block_lab_prompt_and_package_import_api(tmp_path, monkeypatch):
     monkeypatch.setattr(
         GuidedManager, "_proof_block_package",
-        staticmethod(lambda package: {"trims": {"6x9": {}, "8.5x11": {}},
+        staticmethod(lambda package, **_: {"trims": {"6x9": {}, "8.5x11": {}},
                                       "fixture": "maximum"}),
     )
     books = tmp_path / "books"
