@@ -9,6 +9,25 @@ it installs pinned dependencies into this project's `.venv` and installs
 Chromium without changing your global Python packages. The launcher opens a private
 browser interface on `127.0.0.1`. Use **Quit Studio** in the sidebar when done.
 
+### Plan a niche's Book Format with a Claude Project
+
+Double-click [Export for Claude Project.cmd](Export%20for%20Claude%20Project.cmd).
+It writes the **Claude Project Files** folder (kept out of git). In claude.ai,
+create a Project, then:
+
+1. Paste `paste-into-instructions.md` into the project's instructions.
+2. Upload `studio-guide.md` and `my-studio-library.md` as project knowledge.
+
+Give that project a niche and competitor data, and it returns:
+
+- the blocks to reuse and the new blocks to build, with the exact Block Lab fields;
+- the pictures to make, with image prompts;
+- the Book Format settings;
+- titles and subtitles, for one book or a grade series;
+- KDP checks.
+
+Export again after changing your library, and replace the library file.
+
 Choose a book category and visual style, topic, age or grade, title, author,
 trim size, and page count. The current built-in choice is the classic activity
 workbook; installed versioned extensions appear in the same form.
