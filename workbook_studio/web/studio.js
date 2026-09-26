@@ -1925,7 +1925,7 @@ function placeInlineMessage() {
   return true;
 }
 function claudeExportMessage(result) {
-  return `<strong>Claude Project files saved${result.opened ? ' — the folder is open' : ''}.</strong><span>${safe(result.folder)}</span><ol><li>In claude.ai, open your Project (Projects → New project the first time).</li><li>Paste everything from <b>paste-into-instructions.md</b> into the project's instructions.</li><li>Upload <b>studio-guide.md</b> and <b>my-studio-library.md</b> to the project's knowledge (replace the old ones).</li><li>Turn on web search, then send a niche and competitor data.</li></ol>`;
+  return `<strong>Claude Project files saved${result.opened ? ' — the folder is open' : ''}.</strong><span>${safe(result.folder)}</span><ol><li>In claude.ai, open your Project (Projects → New project the first time).</li><li>Paste everything from <b>paste-into-instructions.md</b> into the project's instructions.</li><li>Upload <b>studio-guide.txt</b> and <b>my-studio-library.txt</b> to the project's knowledge (replace the old ones).</li><li>Turn on web search, then send a niche and competitor data.</li></ol>`;
 }
 async function exportForClaude() {
   const button = $('#claude-export'); if (!button) return;
