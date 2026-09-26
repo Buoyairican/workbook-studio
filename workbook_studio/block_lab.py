@@ -382,8 +382,16 @@ def build_block_ai_prompt(
         "Put writing space in those, not in spacers.",
         "- A framed empty box inside a row, or in a grid of 3 or more columns, is an answer "
         "cell such as a letter box: it keeps at least 28pt square and never stretches.",
-        "- Text, icons, and pictures keep their token size. A block without writing lines or "
-        "answer areas is centred vertically in its box.",
+        "- A block without writing lines or answer areas is centred vertically in its box.",
+        "- Book Formats enlarge every block to fill its box on the page, at 6x9 and 8.5x11: "
+        "Studio measures the printed page and scales icons, pictures, answer cells, and gaps "
+        "up together (text grows more gently; writing lines keep their size) until the block "
+        "fills the box. Nothing is allowed to overflow, overlap, or wrap onto an extra line, so "
+        "a block that fits is only ever made bigger, never cut off.",
+        "- So choose token sizes that fit the SMALLEST box (6x9, maximum fixture); do not pick "
+        "large sizes to fill an 8.5x11 page. Centre rows and grids (align/justify center) so the "
+        "extra width is shared on both sides, and keep each row's items on one line: a row that "
+        "would wrap stops the block from growing.",
         "- writing_lines, dividers, grids, repeats, and choice lists always span the full "
         "width available, even inside a centre-aligned stack.",
         "",

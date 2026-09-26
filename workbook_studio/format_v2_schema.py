@@ -31,6 +31,7 @@ LEGAL_BLOCK_UNITS = frozenset(BLOCK_SIZE_UNITS.values())
 SUPPORTED_TRIMS = ("6x9", "8.5x11")
 PROGRESSION_MODES = ("flat", "easy-to-hard", "custom")
 TRUSTED_TITLE_TEMPLATES = ("centered", "centered-hero", "playful-grid")
+BLOCK_FITS = ("fill",)
 
 _ID = re.compile(r"[a-z][a-z0-9-]{0,63}\Z", re.ASCII)
 _ASSET_KEY = re.compile(r"[a-z][a-z0-9-]{0,63}\Z", re.ASCII)
@@ -351,7 +352,7 @@ def _validate_page_model(value: Any, problems: _Problems) -> int | None:
     # ``layout_revision`` is optional so formats published before layout
     # revisions existed keep their exact definition and revision-1 pages.
     item = _object(value, fields={"kind", "units", "slot_padding_pt", "max_slots",
-                                  "layout_revision", "age_band"},
+                                  "layout_revision", "age_band", "block_fit"},
                    required={"kind", "units", "slot_padding_pt", "max_slots"},
                    path=path, problems=problems)
     if item is None:
@@ -360,6 +361,16 @@ def _validate_page_model(value: Any, problems: _Problems) -> int | None:
                                       or item["layout_revision"] not in LAYOUT_REVISIONS):
         problems.add("page_model.layout_revision", f"{path}.layout_revision",
                      f"layout_revision must be one of: {', '.join(map(str, LAYOUT_REVISIONS))}.")
+    # ``block_fit: "fill"`` enlarges each block's content to fill its space
+    # (format_v2_fit).  Formats without the field print exactly as before.
+    if "block_fit" in item:
+        revision = item.get("layout_revision", 1)
+        if item["block_fit"] not in BLOCK_FITS:
+            problems.add("page_model.block_fit", f"{path}.block_fit",
+                         f"block_fit must be one of: {', '.join(BLOCK_FITS)}.")
+        elif type(revision) is not int or revision < 2:
+            problems.add("page_model.block_fit", f"{path}.block_fit",
+                         "block_fit needs layout_revision 2 or later.")
     # The reader age band sizes type and answer space from revision 2 on.
     if "age_band" in item:
         revision = item.get("layout_revision", 1)
@@ -773,6 +784,7 @@ def format_v2_capabilities() -> dict[str, Any]:
         "resource_kinds": ["icons", "pictures", "fonts"],
         "layout_revisions": list(LAYOUT_REVISIONS),
         "current_layout_revision": CURRENT_LAYOUT_REVISION,
+        "block_fits": list(BLOCK_FITS),
         "age_bands": list(AGE_BANDS),
         "block_styles": list(BLOCK_STYLES),
     }
