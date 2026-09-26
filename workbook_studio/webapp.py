@@ -103,7 +103,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     library_task_lock = threading.Lock()
     proof_gate = threading.Lock()
 
-    async def library_task(key: str, label: str, work, done: str):
+    async def library_task(key: str, label: str, work, done, *, progress: bool = False):
+        """Run long Library work in the background; ``done`` may be a function
+        of the result, and with ``progress`` the work gets a callback that
+        updates the label the activity banner shows."""
         now = time.time()
         with library_task_lock:
             for old_key in [name for name, item in library_tasks.items()
@@ -128,7 +131,13 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 with library_task_lock:
                     entry["state"] = "running"
                 try:
-                    result = work()
+                    if progress:
+                        def update(text: str) -> None:
+                            with library_task_lock:
+                                entry["label"] = text
+                        result = work(update)
+                    else:
+                        result = work()
                 except StudioError as exc:
                     finish("error", "\n".join((exc.message, *exc.details)))
                     raise
@@ -138,7 +147,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 try:
                     service.reload_guided_registry()
                 finally:
-                    finish("complete", done)
+                    finish("complete", done(result) if callable(done) else done)
                 return result
 
         return await run_in_threadpool(run)
@@ -415,6 +424,69 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             "classic-pack", "Adding classic blocks", manager.install_classic_blocks,
             "The classic blocks were tested and added.")
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/library/retest-all/{kind}")
+    async def retest_all(kind: str):
+        """Retest every item marked "Needs retest": blocks, icons, or Book
+        Formats (formats retest the icons and blocks they need first).  One
+        failure never stops the rest; the summary names each failure."""
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        if kind not in ("blocks", "icons", "formats"):
+            raise StudioError("invalid_library_kind", "Choose blocks, icons or formats.")
+        steps = {"icons": ("icons",), "blocks": ("blocks",),
+                 "formats": ("icons", "blocks", "formats")}[kind]
+
+        def pending(step: str) -> list[tuple[str, str, int]]:
+            catalog = manager.catalog()
+            if step == "icons":
+                return [(step, item["id"], item["version"]) for item in catalog.get("icons", [])
+                        if item.get("enabled") and not item.get("active")]
+            if step == "blocks":
+                return [(step, item["id"], item["version"]) for item in catalog.get("blocks", [])
+                        if (item.get("spec") or {}).get("schema_version") == 2
+                        and item.get("available_for_formats") is False]
+            return [(step, item["id"], item["version"])
+                    for item in (catalog.get("format_v2") or {}).get("formats", [])
+                    if item.get("enabled") and not item.get("active")]
+
+        def work(update):
+            passed, failed = [], []
+            for step in steps:
+                items = pending(step)
+                for number, (item_kind, identifier, version) in enumerate(items, 1):
+                    name = {"icons": "icon", "blocks": "block", "formats": "Book Format"}[item_kind]
+                    update(f"Retesting {name}s: {number} of {len(items)} ({identifier})")
+                    try:
+                        if item_kind == "icons":
+                            manager.set_enabled("icon", identifier, version, True)
+                        elif item_kind == "blocks":
+                            manager.retest_block_package(identifier, version)
+                        else:
+                            manager.set_format_v2_enabled(identifier, version, True)
+                        passed.append(f"{identifier} v{version}")
+                    except StudioError as exc:
+                        failed.append({"kind": name, "id": identifier, "version": version,
+                                       "message": " ".join((exc.message, *exc.details))})
+                    except (ValueError, TypeError) as exc:
+                        failed.append({"kind": name, "id": identifier, "version": version,
+                                       "message": str(exc)})
+            return {"passed": passed, "failed": failed}
+
+        def summary(result) -> str:
+            if not result["passed"] and not result["failed"]:
+                return "Nothing needed a retest."
+            text = f"{len(result['passed'])} passed their retest."
+            if result["failed"]:
+                text += f" {len(result['failed'])} did not: " + "; ".join(
+                    f"{item['id']} v{item['version']}" for item in result["failed"]) + "."
+            return text
+
+        result = await library_task(f"retest-all:{kind}", f"Retesting all {kind}", work, summary,
+                                    progress=True)
+        return JSONResponse({**result, "summary": summary(result)},
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/blocks/{definition_id}/{version}/retest")
     async def retest_block_package(definition_id: str, version: int):
