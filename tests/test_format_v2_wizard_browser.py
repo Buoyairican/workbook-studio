@@ -89,7 +89,7 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
             assert "Existing books stay pinned" in page.locator(".format-wizard").inner_text()
             steps = page.locator(".format-steps li").all_inner_texts()
             assert [" ".join(step.split()[1:]) for step in steps] == [
-                "Basics", "Blocks", "Title page", "Progression", "Review"]
+                "Basics", "Blocks", "Progression", "Review"]
             page.locator("#format-id").fill("cvc-practice")
             page.locator("#format-label").fill("CVC Practice")
             page.locator("#format-description").fill("A varied CVC workbook.")
@@ -103,9 +103,8 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
             assert "5 of 15 page units" in page.locator(".format-wizard").inner_text()
             page.locator("#format-v2-next").click()
 
-            # No resources step: straight on to the title page.
-            assert "Title page" in page.locator(".format-steps li.current").inner_text()
-            page.locator("#format-v2-next").click()  # trusted dynamic title
+            # No resources or title-page step: each book uploads its own title page.
+            assert "Progression" in page.locator(".format-steps li.current").inner_text()
             page.locator('[name="format-progression-mode"][value="easy-to-hard"]').check()
             page.locator("#format-v2-next").click()
             # Review: the font the block needs is already chosen.
@@ -127,6 +126,8 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
             assert payload["spec"]["icons"] == [{"id": "apple", "version": 2}]
             assert payload["spec"]["pictures"] == [{"id": "cvc-cat", "version": 1}]
             assert payload["spec"]["fonts"]["body"] == {"id": "atkinson", "version": 1}
+            assert payload["spec"]["title_page"] == {"mode": "book-pdf"}
+            assert payload["spec"]["assets"] == []
             # Every new version is built with the current page design.
             assert payload["spec"]["page_model"]["layout_revision"] == 2
             assert payload["spec"]["page_model"]["age_band"] == "7-9"
@@ -136,7 +137,7 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
             browser.close()
 
 
-def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
+def test_v2_wizard_uploads_a_raw_font_on_review(tmp_path):
     posts, uploads = [], []
     catalog = _catalog(fonts=False)
     # This package deliberately has no font dependency, so the freshly uploaded font is enough.
@@ -149,24 +150,17 @@ def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
             page.goto(base)
             page.locator("#open-library").click()
             page.locator('[data-library-tab="categories"]').click()
-            page.locator("#format-id").fill("cvc-pdf-title")
-            page.locator("#format-label").fill("CVC PDF Title")
-            page.locator("#format-description").fill("CVC pages with my own first page.")
+            page.locator("#format-id").fill("cvc-own-font")
+            page.locator("#format-label").fill("CVC Own Font")
+            page.locator("#format-description").fill("CVC pages in my own font.")
             page.locator('[data-format-trim][value="8.5x11"]').uncheck()
             page.locator("#format-v2-next").click()
             page.locator('[data-format-block=""]').check()
             page.locator("#format-v2-next").click()
-
-            page.locator('[name="format-title-mode"][value="pdf"]').check()
-            page.locator('[data-format-pdf-file="6x9"]').set_input_files({
-                "name": "my-cover.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-test",
-            })
-            page.locator('[data-format-upload-pdf="6x9"]').click()
-            page.get_by_text("My cover title (6x9)", exact=False).wait_for()
-            page.locator("#format-v2-next").click()
             page.locator("#format-v2-next").click()
 
-            # Fonts live on Review.
+            # Review says every book brings its own title page, and holds the fonts.
+            assert "Each book uploads its own PDF" in page.locator(".format-summary").inner_text()
             page.get_by_text("Upload another font").click()
             page.locator("#format-font-id").fill("friendly-font")
             page.locator("#format-font-label").fill("Friendly Font")
@@ -179,18 +173,12 @@ def test_v2_wizard_uploads_raw_font_and_exact_trim_pdf(tmp_path):
             page.locator("#format-v2-activate").click()
             page.locator("#library-notice").wait_for()
 
-            assert [item[0] for item in uploads] == ["pdf", "font"]
-            assert uploads[0][2] == b"%PDF-test"
-            assert uploads[1][2] == b"font-bytes"
+            assert [item[0] for item in uploads] == ["font"]
+            assert uploads[0][2] == b"font-bytes"
             spec = posts[0]["spec"]
             assert spec["supported_trims"] == ["6x9"]
             assert spec["fonts"]["heading"] == {"id": "friendly-font", "version": 1}
-            assert spec["title_page"] == {
-                "mode": "pdf", "pages": {"6x9": {"id": "my-cover-title-6x9", "version": 1}},
-            }
-            assert spec["assets"] == [{
-                "key": "title-small", "ref": {"id": "my-cover-title-6x9", "version": 1},
-            }]
+            assert spec["title_page"] == {"mode": "book-pdf"} and spec["assets"] == []
         finally:
             browser.close()
 

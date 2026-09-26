@@ -53,6 +53,7 @@ __all__ = (
 _PROOF_IMPLEMENTATION_FILES = (
     "workbook_studio/format_v2_catalog.py",
     "workbook_studio/format_v2_runtime.py",
+    "workbook_studio/format_v2_book_title.py",
     "workbook_studio/format_v2_schema.py",
     "workbook_studio/format_v2_layout.py",
     "workbook_studio/block_components.py",
@@ -443,7 +444,13 @@ def compile_format_record(record: Mapping[str, Any], guided_manager: Any,
     try:
         icon_pack, icon_versions = _selected_icon_pack(
             manifest, inventory["available_icons"], guided_manager)
-        runtime = FormatV2Runtime(
+        # Formats whose books upload their own title page use their own
+        # runtime class, so books made with earlier formats keep theirs.
+        from .format_v2_book_title import BookTitleFormatV2Runtime
+
+        runtime_class = (BookTitleFormatV2Runtime if manifest["title_page"]["mode"] == "book-pdf"
+                         else FormatV2Runtime)
+        runtime = runtime_class(
             validated,
             selected_packages,
             icon_pack=icon_pack,

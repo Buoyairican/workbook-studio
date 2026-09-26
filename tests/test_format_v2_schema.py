@@ -319,4 +319,4 @@ def test_capabilities_publish_the_immutable_ui_contract():
         "one_fifth": 3, "one_third": 5, "full": 15
     }
     assert capabilities["progression_modes"] == ["flat", "easy-to-hard", "custom"]
-    assert capabilities["title_page_modes"] == ["dynamic", "pdf"]
+    assert capabilities["title_page_modes"] == ["dynamic", "pdf", "book-pdf"]

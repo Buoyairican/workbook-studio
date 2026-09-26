@@ -569,7 +569,13 @@ def _validate_title_page(value: Any, trims: list[str], assets_by_key: dict[str, 
                                      "Every font in a title-page PDF must be embedded.")
         return used
 
-    problems.add("title.mode", f"{path}.mode", "mode must be 'dynamic' or 'pdf'.")
+    if mode == "book-pdf":
+        # Every book made with the format supplies its own one-page title PDF
+        # when it is built; the format itself carries no title asset.
+        _object(value, fields={"mode"}, required={"mode"}, path=path, problems=problems)
+        return used
+
+    problems.add("title.mode", f"{path}.mode", "mode must be 'dynamic', 'pdf' or 'book-pdf'.")
     _object(value, fields={"mode"}, required={"mode"}, path=path, problems=problems)
     return used
 
@@ -709,8 +715,9 @@ def validate_format_v2(
 
     trims = _validate_trims(data.get("supported_trims"), problems)
     assets_by_key, asset_refs = _validate_assets(data.get("assets"), asset_inventory, problems)
+    # A format whose blocks draw no icons (classic blocks, say) selects none.
     selected_icons, _ = _validate_ref_list(
-        data.get("icons"), name="icons", path="$.icons", minimum=1, maximum=500,
+        data.get("icons"), name="icons", path="$.icons", minimum=0, maximum=500,
         inventory=icon_inventory, problems=problems)
     selected_pictures, _ = _validate_ref_list(
         data.get("pictures", []), name="pictures", path="$.pictures", minimum=0, maximum=500,
@@ -722,6 +729,12 @@ def validate_format_v2(
         selected_fonts, problems)
     used_assets = _validate_title_page(
         data.get("title_page"), trims, assets_by_key, asset_refs, asset_inventory, problems)
+    title_mode = data.get("title_page", {}).get("mode") if isinstance(data.get("title_page"), dict) else None
+    page_model = data.get("page_model") if isinstance(data.get("page_model"), dict) else {}
+    revision = page_model.get("layout_revision", 1)
+    if title_mode == "book-pdf" and not (type(revision) is int and revision >= 2):
+        problems.add("title.book_pdf_revision", "$.title_page.mode",
+                     "A title page uploaded with each book needs layout_revision 2 or later.")
     used_blocks = _validate_progression(data.get("progression"), block_refs, problems)
     _validate_theme(data.get("theme"), problems)
 
@@ -755,7 +768,7 @@ def format_v2_capabilities() -> dict[str, Any]:
         "page_units": PAGE_UNITS,
         "block_sizes": dict(BLOCK_SIZE_UNITS),
         "progression_modes": list(PROGRESSION_MODES),
-        "title_page_modes": ["dynamic", "pdf"],
+        "title_page_modes": ["dynamic", "pdf", "book-pdf"],
         "trusted_title_templates": list(TRUSTED_TITLE_TEMPLATES),
         "resource_kinds": ["icons", "pictures", "fonts"],
         "layout_revisions": list(LAYOUT_REVISIONS),

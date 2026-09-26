@@ -176,6 +176,28 @@ class WorkbookService:
         with project_lock(stages):
             return build_pdf(stages, progress=progress)
 
+    def title_pdf_status(self, project: str | Path) -> dict:
+        """Whether this book needs its own title-page PDF, and whether it has one."""
+        category = self._category_for_project(project)
+        runtime = category.runtime
+        if runtime is None or not hasattr(runtime, "title_pdf_status"):
+            return {"required": False, "uploaded": False}
+        return runtime.title_pdf_status(self, project)
+
+    def save_title_pdf(self, project: str | Path, raw: bytes) -> dict:
+        category = self._category_for_project(project)
+        runtime = category.runtime
+        if runtime is None or not hasattr(runtime, "save_title_pdf"):
+            raise StudioError("title_pdf_not_used", "This book's format makes its own title page.")
+        return runtime.save_title_pdf(self, project, raw)
+
+    def title_pdf_path(self, project: str | Path) -> Path | None:
+        from .format_v2_book_title import BOOK_TITLE_PDF
+
+        if not self.title_pdf_status(project).get("uploaded"):
+            return None
+        return self.resolve_project(project) / BOOK_TITLE_PDF
+
     def latest_pdf(self, project: str | Path) -> Path | None:
         """Return only a verified PDF matching the current saved inputs."""
         return self.snapshot(project).latest_pdf
