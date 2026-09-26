@@ -384,7 +384,7 @@ def test_stale_block_can_be_retested_without_changing_its_saved_version(tmp_path
     proofs = []
     monkeypatch.setattr(
         manager, "_proof_block_package",
-        lambda package: proofs.append(package.id) or {
+        lambda package, **_: proofs.append(package.id) or {
             "trims": {"6x9": {}, "8.5x11": {}}, "fixture": "maximum",
         },
     )
@@ -430,7 +430,7 @@ def test_retest_keeps_exact_older_uploaded_icon_version_resolvable(tmp_path, mon
     atomic_write_json(block_path, block_document)
     monkeypatch.setattr(
         manager, "_proof_block_package",
-        lambda package: {
+        lambda package, **_: {
             "trims": {"6x9": {}, "8.5x11": {}}, "fixture": "maximum",
         },
     )
@@ -451,7 +451,7 @@ def test_block_retest_api_restores_book_format_picker_eligibility(tmp_path, monk
     atomic_write_json(path, document)
     monkeypatch.setattr(
         GuidedManager, "_proof_block_package",
-        staticmethod(lambda package: {
+        staticmethod(lambda package, **_: {
             "trims": {"6x9": {}, "8.5x11": {}}, "fixture": "maximum",
         }),
     )

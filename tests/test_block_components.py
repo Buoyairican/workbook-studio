@@ -135,7 +135,7 @@ def test_block_lab_prompt_lists_every_component():
 
 def test_starter_pack_installs_once_and_keeps_existing_blocks(tmp_path, monkeypatch):
     monkeypatch.setattr(GuidedManager, "_proof_block_package", staticmethod(
-        lambda package: {"trims": {}, "fixture": "maximum", "age_bands": ["7-9"]}))
+        lambda package, **_: {"trims": {}, "fixture": "maximum", "age_bands": ["7-9"]}))
     with running_app(tmp_path / "books") as app:
         token = request(app, "/api/session")[1]["token"]
         status, first = request(app, "/api/library/blocks/starter-pack", method="POST",
@@ -162,7 +162,7 @@ def test_library_button_adds_the_starter_pack(tmp_path, monkeypatch):
     from playwright.sync_api import sync_playwright
 
     monkeypatch.setattr(GuidedManager, "_proof_block_package", staticmethod(
-        lambda package: {"trims": {}, "fixture": "maximum", "age_bands": ["7-9", "10-11"]}))
+        lambda package, **_: {"trims": {}, "fixture": "maximum", "age_bands": ["7-9", "10-11"]}))
     with running_app(tmp_path / "books") as app, sync_playwright() as playwright:
         chromium = playwright.chromium.launch()
         try:

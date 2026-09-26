@@ -92,7 +92,7 @@ def _route_library(page, catalog_getter, *, retests=None, library_gets=None):
     page.route("**/api/library**", handler)
 
 
-def _fake_block_proof(package, *, previews=False, require_fit=True):
+def _fake_block_proof(package, *, previews=False, require_fit=True, new_block=False):
     report = {"trims": {"6x9": {}, "8.5x11": {}}, "fixture": "maximum", "age_bands": ["7-9"],
               "quality": {"7-9": {trim: {"fill": 0.8, "failures": []}
                                   for trim in ("6x9", "8.5x11")},
