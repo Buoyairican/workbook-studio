@@ -54,6 +54,7 @@ _PROOF_IMPLEMENTATION_FILES = (
     "workbook_studio/format_v2_catalog.py",
     "workbook_studio/format_v2_runtime.py",
     "workbook_studio/format_v2_book_title.py",
+    "workbook_studio/format_v2_fit.py",
     "workbook_studio/format_v2_schema.py",
     "workbook_studio/format_v2_layout.py",
     "workbook_studio/block_components.py",
@@ -444,12 +445,20 @@ def compile_format_record(record: Mapping[str, Any], guided_manager: Any,
     try:
         icon_pack, icon_versions = _selected_icon_pack(
             manifest, inventory["available_icons"], guided_manager)
-        # Formats whose books upload their own title page use their own
-        # runtime class, so books made with earlier formats keep theirs.
+        # Formats whose books upload their own title page, or whose blocks
+        # fill their space, use their own runtime classes, so books made
+        # with earlier formats keep theirs.
         from .format_v2_book_title import BookTitleFormatV2Runtime
+        from .format_v2_fit import (
+            BLOCK_FIT, FillBookTitleFormatV2Runtime, FillFormatV2Runtime,
+        )
 
-        runtime_class = (BookTitleFormatV2Runtime if manifest["title_page"]["mode"] == "book-pdf"
-                         else FormatV2Runtime)
+        book_title = manifest["title_page"]["mode"] == "book-pdf"
+        if manifest["page_model"].get("block_fit") == BLOCK_FIT:
+            runtime_class = (FillBookTitleFormatV2Runtime if book_title
+                             else FillFormatV2Runtime)
+        else:
+            runtime_class = BookTitleFormatV2Runtime if book_title else FormatV2Runtime
         runtime = runtime_class(
             validated,
             selected_packages,
