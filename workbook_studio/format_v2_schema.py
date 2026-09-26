@@ -31,7 +31,7 @@ LEGAL_BLOCK_UNITS = frozenset(BLOCK_SIZE_UNITS.values())
 SUPPORTED_TRIMS = ("6x9", "8.5x11")
 PROGRESSION_MODES = ("flat", "easy-to-hard", "custom")
 TRUSTED_TITLE_TEMPLATES = ("centered", "centered-hero", "playful-grid")
-BLOCK_FITS = ("fill",)
+BLOCK_FITS = ("fill", "fill-2")
 
 _ID = re.compile(r"[a-z][a-z0-9-]{0,63}\Z", re.ASCII)
 _ASSET_KEY = re.compile(r"[a-z][a-z0-9-]{0,63}\Z", re.ASCII)
@@ -362,7 +362,9 @@ def _validate_page_model(value: Any, problems: _Problems) -> int | None:
         problems.add("page_model.layout_revision", f"{path}.layout_revision",
                      f"layout_revision must be one of: {', '.join(map(str, LAYOUT_REVISIONS))}.")
     # ``block_fit: "fill"`` enlarges each block's content to fill its space
-    # (format_v2_fit).  Formats without the field print exactly as before.
+    # (format_v2_fit); "fill-2" also centres part-filled rows and refuses text
+    # the book font cannot print (format_v2_fit2).  Formats without the field
+    # print exactly as before.
     if "block_fit" in item:
         revision = item.get("layout_revision", 1)
         if item["block_fit"] not in BLOCK_FITS:

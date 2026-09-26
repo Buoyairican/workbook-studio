@@ -169,7 +169,7 @@ def test_schema_accepts_fill_only_with_the_current_page_design():
         broken["page_model"].update({"layout_revision": 2, "block_fit": "fill", **change})
         with pytest.raises(FormatV2ValidationError, match=message):
             base.validated_format(broken)
-    assert format_v2_capabilities()["block_fits"] == ["fill"]
+    assert format_v2_capabilities()["block_fits"] == ["fill", "fill-2"]
 
 
 def test_fill_runtimes_live_in_their_own_file():
@@ -260,7 +260,7 @@ def test_a_fill_book_with_its_own_title_page_builds_and_passes_preflight(tmp_pat
     assert "data-fv2-fit=" in html and 'class="page verso fv2-blank-page"' in html
 
 
-def _publish(tmp_path, *, title_page=None):
+def _publish(tmp_path, *, title_page=None, block_fit="fill"):
     block = catalog.block_payload()
     block["fixtures"]["maximum"] = {"instruction": ("Write the word " * 5).strip()}
     package = validate_block_package(block, available_icons=set(), available_fonts=set())
@@ -268,7 +268,7 @@ def _publish(tmp_path, *, title_page=None):
     store = FormatV2Store(tmp_path / "v2")
     inventories = format_v2_inventories(manager, store)
     payload = catalog.format_payload()
-    payload["page_model"].update(layout_revision=2, block_fit="fill")
+    payload["page_model"].update(layout_revision=2, block_fit=block_fit)
     if title_page:
         payload["title_page"] = title_page
     record = store.publish_format(
@@ -300,3 +300,6 @@ def test_the_ai_block_prompt_explains_that_blocks_grow_to_fill_the_page():
         block_id="odd-row", size="full", trims=["6x9", "8.5x11"])
     assert "enlarge every block to fill its box" in prompt
     assert "SMALLEST box (6x9" in prompt
+    # Pictures: square boxes, rows that must not break, and a grid beside text.
+    assert "PICTURES AND ROWS" in prompt and "grid with 2 columns" in prompt
+    assert "cannot print emoji, arrows" in prompt

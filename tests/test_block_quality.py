@@ -32,6 +32,7 @@ def test_assess_names_every_kind_of_print_problem():
         "overlaps": dict(maximum=measured(overlaps=['text "a" and text "b"'])),
         "squeezes a picture": dict(normal=measured(squeezed=[30])),
         "different sizes": dict(normal=measured(uneven=True)),
+        "second line": dict(normal=measured(wrapped=["A cat cat map cat"])),
     }
     for phrase, change in cases.items():
         verdict = assess(change.get("maximum", measured()), change.get("normal", measured()),
@@ -116,8 +117,10 @@ def test_preview_shows_problems_without_saving_and_save_requires_the_approved_pa
 def test_every_starter_block_passes_the_quality_proof_for_its_intended_ages():
     intended_young = {"word-and-line", "sound-boxes", "trace-and-write", "letter-trace",
                       "missing-letter", "rhyme-match", "count-and-write", "draw-and-write"}
+    # Starter blocks are added as new blocks, so they face the new-block checks.
     for payload in starter_blocks():
-        bands = GuidedManager._proof_block_package(validate_block_package(payload))["age_bands"]
+        bands = GuidedManager._proof_block_package(
+            validate_block_package(payload), new_block=True)["age_bands"]
         assert bands, payload["id"]
         if payload["id"] in intended_young:
             assert "4-6" in bands, payload["id"]
@@ -125,3 +128,42 @@ def test_every_starter_block_passes_the_quality_proof_for_its_intended_ages():
             assert bands == ["10-11", "12-14"]
         else:
             assert "7-9" in bands or "10-11" in bands, payload["id"]
+
+
+def test_font_check_names_characters_the_book_font_cannot_print():
+    font = {ord(character) for character in "abc ABC"}
+    verdict = assess(measured(characters="abc \u2192"), measured(characters="A\u2b50"),
+                     caption_pt=9, font_characters=font)
+    failure = [item for item in verdict.failures if "book font" in item]
+    assert len(failure) == 1 and "\u2192" in failure[0]
+    # A retest of a block already in use skips the row and font checks.
+    lenient = assess(measured(characters="\u2192", wrapped=["x"]), measured(), caption_pt=9,
+                     check_rows=False)
+    assert lenient.ok
+
+
+def test_measurement_finds_rows_that_break_onto_a_second_line():
+    document = """<!doctype html><html><body style="margin:0"><div id="slot" style="width:200px">
+      <div class="wbp-slot-body">
+        <div class="wbp-row" style="display:flex;flex-wrap:wrap;width:200px">
+          <span style="width:120px;height:20px">A</span><span style="width:120px;height:20px">B</span>
+        </div>
+        <div class="wbp-row" style="display:flex;flex-wrap:wrap;width:200px">
+          <span style="width:60px;height:20px">C</span><span style="width:60px;height:30px">D</span>
+        </div>
+      </div></div></body></html>"""
+    with browser() as page:
+        page.set_content(document)
+        result = page.evaluate(MEASURE_JS, "#slot")
+    assert result["wrapped"] == ["A B"] or result["wrapped"] == ["AB"]
+    assert "C" in result["characters"]
+
+
+def test_new_blocks_are_refused_for_unprintable_characters_but_retests_are_not():
+    payload = starter("sound-boxes")
+    payload["fixtures"]["normal"]["word"] = "c\u2192t"
+    package = validate_block_package(payload)
+    with pytest.raises(StudioError) as error:
+        GuidedManager._proof_block_package(package, new_block=True)
+    assert any("book font cannot print: \u2192" in detail for detail in error.value.details)
+    assert GuidedManager._proof_block_package(package)["age_bands"]

@@ -16,7 +16,11 @@ Checks:
 - **overlap** - two printed marks (text, pictures, boxes, dots) on top of
   each other, which also catches content drawn out of reading order;
 - **equal cells** - letter boxes and answer cells in one block that are not
-  all the same size.
+  all the same size;
+- **wrapped rows** - a row whose items do not fit side by side and break onto
+  a second line (a label above its pictures, a picture below the others);
+- **font** - a character the book font cannot print (an arrow, an emoji): the
+  browser would substitute another font, which the print check refuses.
 """
 from __future__ import annotations
 
@@ -38,10 +42,12 @@ MEASURE_JS = """(rootSelector) => {
   const add = (kind, r, node) => { if (r.width > 0.5 && r.height > 0.5)
     marks.push({kind, top:r.top, bottom:r.bottom, left:r.left, right:r.right, node}); };
   let smallest = Infinity;
+  const characters = new Set();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const node = walker.currentNode;
     if (!node.textContent.trim()) continue;
+    for (const character of node.textContent) characters.add(character);
     const range = document.createRange(); range.selectNodeContents(node);
     for (const r of range.getClientRects()) add('text', r, node.parentElement);
     let size = parseFloat(getComputedStyle(node.parentElement).fontSize) * 0.75;
@@ -107,10 +113,25 @@ MEASURE_JS = """(rootSelector) => {
     .map(n => n.getBoundingClientRect()).map(r => [r.width, r.height]);
   const uneven = cells.length > 1 && cells.some(([w, h]) =>
     Math.abs(w - cells[0][0]) > %(cell)s || Math.abs(h - cells[0][1]) > %(cell)s);
+  // A row's items should sit side by side: a child that starts below the
+  // bottom of the line before it has wrapped onto a new line.
+  const wrapped = [];
+  for (const row of root.querySelectorAll('.wbp-row')) {
+    let lines = 0, bottom = -Infinity;
+    for (const child of row.children) {
+      const style = getComputedStyle(child);
+      if (style.position === 'absolute' || style.display === 'none') continue;
+      const r = child.getBoundingClientRect();
+      if (r.width < 0.5 && r.height < 0.5) continue;
+      if (r.top >= bottom - 1) { lines += 1; bottom = r.bottom; }
+      else bottom = Math.max(bottom, r.bottom);
+    }
+    if (lines > 1) wrapped.push((row.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 30));
+  }
   return {clientWidth: root.clientWidth, clientHeight: root.clientHeight,
           scrollWidth: root.scrollWidth, scrollHeight: root.scrollHeight,
           fill, smallest_pt: smallest === Infinity ? null : smallest,
-          overlaps, squeezed, uneven};
+          overlaps, squeezed, uneven, wrapped, characters: [...characters].join('')};
 }""" % {"overlap": OVERLAP_PX, "squeeze": SQUEEZE_LIMIT, "cell": CELL_TOLERANCE_PX}
 
 
@@ -130,9 +151,23 @@ def overflowed(measured: dict) -> bool:
             or measured["scrollHeight"] > measured["clientHeight"] + 2)
 
 
+def unprintable(characters: str, font_characters: frozenset[int] | set[int]) -> str:
+    """The characters, in order, that the book font has no glyph for."""
+    return "".join(dict.fromkeys(
+        character for character in characters
+        if not character.isspace() and ord(character) not in font_characters))
+
+
 def assess(maximum: dict, normal: dict | None, *, caption_pt: float,
-           check_fill: bool = True) -> Assessment:
-    """Judge one age/trim from the maximum (and normal) fixture measurements."""
+           check_fill: bool = True, check_rows: bool = True,
+           font_characters: frozenset[int] | set[int] | None = None) -> Assessment:
+    """Judge one age/trim from the maximum (and normal) fixture measurements.
+
+    ``font_characters`` is the set of code points the book font can print;
+    when given, any other character in the block is a failure.  The row and
+    font checks are skipped when retesting a block that is already in use,
+    so a stricter check never takes reader ages away from existing formats.
+    """
     result = Assessment()
     if overflowed(maximum):
         result.failures.append("the longest allowed content does not fit")
@@ -150,6 +185,18 @@ def assess(maximum: dict, normal: dict | None, *, caption_pt: float,
                                    f"{min(measured['squeezed'])}pt")
         if measured["uneven"]:
             result.failures.append(f"{label} content has answer boxes of different sizes")
+        if check_rows and measured.get("wrapped"):
+            result.failures.append(
+                f"{label} content breaks a row onto a second line "
+                f"(\"{measured['wrapped'][0]}\"): its items are too wide to sit side by side. "
+                "Use smaller sizes or fewer items in the row; for a picture beside text, use "
+                "a grid with 2 columns instead of a row")
+        missing = (unprintable(measured.get("characters", ""), font_characters)
+                   if font_characters is not None else "")
+        if missing and not any("book font" in failure for failure in result.failures):
+            result.failures.append(
+                f"{label} content uses characters the book font cannot print: "
+                f"{' '.join(missing)} (use plain words, or an icon instead)")
     if normal is not None:
         result.fill = round(normal["fill"], 3)
         if check_fill and normal["fill"] < MIN_FILL:

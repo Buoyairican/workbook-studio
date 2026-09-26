@@ -55,6 +55,7 @@ _PROOF_IMPLEMENTATION_FILES = (
     "workbook_studio/format_v2_runtime.py",
     "workbook_studio/format_v2_book_title.py",
     "workbook_studio/format_v2_fit.py",
+    "workbook_studio/format_v2_fit2.py",
     "workbook_studio/format_v2_schema.py",
     "workbook_studio/format_v2_layout.py",
     "workbook_studio/block_components.py",
@@ -452,9 +453,16 @@ def compile_format_record(record: Mapping[str, Any], guided_manager: Any,
         from .format_v2_fit import (
             BLOCK_FIT, FillBookTitleFormatV2Runtime, FillFormatV2Runtime,
         )
+        from .format_v2_fit2 import (
+            BLOCK_FIT as BLOCK_FIT_2, Fill2BookTitleFormatV2Runtime, Fill2FormatV2Runtime,
+        )
 
         book_title = manifest["title_page"]["mode"] == "book-pdf"
-        if manifest["page_model"].get("block_fit") == BLOCK_FIT:
+        block_fit = manifest["page_model"].get("block_fit")
+        if block_fit == BLOCK_FIT_2:
+            runtime_class = (Fill2BookTitleFormatV2Runtime if book_title
+                             else Fill2FormatV2Runtime)
+        elif block_fit == BLOCK_FIT:
             runtime_class = (FillBookTitleFormatV2Runtime if book_title
                              else FillFormatV2Runtime)
         else:

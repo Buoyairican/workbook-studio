@@ -147,9 +147,10 @@ STARTER_BLOCKS: list[dict] = [
     _package(
         "problem-grid", "Problem Grid", "one_third", "arithmetic",
         {"problems": _array(_text(11), 3, 6)},
-        {"type": "repeat", "source": "problems", "columns": 3, "style": {"gap": "lg"},
-         "template": {"type": "row", "style": {"gap": "sm", "align": "center"}, "children": [
-             {"type": "text", "source": "$item", "style": {"font_size": "heading"}},
+        {"type": "repeat", "source": "problems", "columns": 2, "style": {"gap": "md"},
+         "template": {"type": "row", "style": {"gap": "sm", "align": "center",
+                                                "justify": "center"}, "children": [
+             {"type": "text", "source": "$item", "style": {"font_size": "label"}},
              {"type": "box", "style": {"border": "thin", "radius": "sm"},
               "children": [{"type": "spacer", "size": "sm"}]}]}},
         ({"problems": ["1 + 1 =", "2 + 1 =", "3 + 1 ="]},

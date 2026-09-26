@@ -395,6 +395,23 @@ def build_block_ai_prompt(
         "- writing_lines, dividers, grids, repeats, and choice lists always span the full "
         "width available, even inside a centre-aligned stack.",
         "",
+        "PICTURES AND ROWS",
+        "- A picture prints inside a square box of its size token. Studio trims the empty "
+        "space around each uploaded picture and fits it without stretching or cropping, so a "
+        "wide picture (a book, a map) fills the width of its box but not its height, and a "
+        "tall one (a sitting cat) the reverse.",
+        "- A row never shrinks its items: if they are wider than the block they break onto a "
+        "second line, and Studio refuses the block. With the maximum fixture at 6x9, one "
+        "full-width row holds at most 3 lg, 4 md, or 5 sm pictures (fewer when a label, text, "
+        "or framed box sits in the same row).",
+        "- For a picture beside text (a story, a question), use a grid with 2 columns, not a "
+        "row: long text in a row drops below the picture.",
+        "- To repeat pictures, use repeat with columns; a last row with fewer pictures than "
+        "columns is centred.",
+        "- Literal text and fixtures may use only plain letters, numbers, and everyday "
+        "punctuation. The book font cannot print emoji, arrows, or stars (no →, ★, "
+        "❤): use an icon node for a symbol, and Studio refuses a block that prints one.",
+        "",
         f"PRINT SIZE TOKENS (ages {DEFAULT_AGE_BAND} on 6x9; see READER AGES for other bands)",
         "- font sizes: " + ", ".join(
             f"{name}={points}pt" for name, points in measurements["font_sizes_pt"].items()),
