@@ -326,13 +326,18 @@ def library_markdown(manager) -> str:
     return "\n".join(lines) + "\n"
 
 
-def export(projects_root: Path | None = None, output: Path = OUTPUT) -> Path:
+def export(projects_root: Path | None = None, output: Path | None = None,
+           manager=None) -> Path:
+    """Write the three files next to the books folder; returns the folder."""
     from .definitions import default_registry
     from .guided_manager import GuidedManager
 
-    projects = projects_root or ROOT / "book"
-    projects.mkdir(parents=True, exist_ok=True)
-    manager = GuidedManager(projects, default_registry())
+    projects = Path(manager.projects_root if manager is not None
+                    else projects_root or ROOT / "book")
+    if manager is None:
+        projects.mkdir(parents=True, exist_ok=True)
+        manager = GuidedManager(projects, default_registry())
+    output = output or projects.parent / OUTPUT.name
     output.mkdir(parents=True, exist_ok=True)
     (output / "paste-into-instructions.md").write_text(INSTRUCTIONS.read_text(encoding="utf-8"),
                                               encoding="utf-8")
