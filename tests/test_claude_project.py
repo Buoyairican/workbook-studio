@@ -49,8 +49,8 @@ def test_library_export_lists_blocks_pictures_and_missing_ready_made_blocks(tmp_
 
     folder = project_export.export(tmp_path / "books", tmp_path / "kit")
     names = sorted(path.name for path in folder.iterdir())
-    assert names == ["README.txt", "my-studio-library.md", "paste-into-instructions.md",
-                     "studio-guide.md"]
+    assert names == ["README.txt", "my-studio-library.txt", "paste-into-instructions.md",
+                     "studio-guide.txt"]
     assert (folder / "paste-into-instructions.md").read_text(encoding="utf-8") == \
         project_export.INSTRUCTIONS.read_text(encoding="utf-8")
 
@@ -80,4 +80,4 @@ def test_studio_library_button_exports_next_to_the_books_folder(tmp_path):
                 browser.close()
     folder = tmp_path / "Claude Project Files"
     assert sorted(path.name for path in folder.iterdir()) == [
-        "README.txt", "my-studio-library.md", "paste-into-instructions.md", "studio-guide.md"]
+        "README.txt", "my-studio-library.txt", "paste-into-instructions.md", "studio-guide.txt"]

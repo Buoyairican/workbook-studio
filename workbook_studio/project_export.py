@@ -5,9 +5,9 @@ Project.cmd") writes three files to the "Claude Project Files" folder:
 
 - ``paste-into-instructions.md``: paste into the Claude Project's
   instructions;
-- ``studio-guide.md``: how Studio works, generated from the code (sizes,
+- ``studio-guide.txt``: how Studio works, generated from the code (sizes,
   reader ages, building pieces, picture rules, the print test's refusals);
-- ``my-studio-library.md``: every block, picture, icon and format in the
+- ``my-studio-library.txt``: every block, picture, icon and format in the
   user's own library, so the planner reuses what exists.
 
 Upload the last two as project knowledge, and export again whenever the
@@ -222,7 +222,7 @@ def studio_guide() -> str:
         "",
         "## Ready-made blocks (one click: Blocks → Add starter blocks / Add classic blocks)",
         "",
-        "These can be added to any library. my-studio-library.md shows which ones the user "
+        "These can be added to any library. my-studio-library.txt shows which ones the user "
         "already has, and the ages they print well at.",
         "",
         "### Starter blocks",
@@ -312,7 +312,7 @@ def library_markdown(manager) -> str:
         lines.append("- none yet")
     lines += ["", f"## My own icons ({len(own_icons)})", ""]
     lines += [f"- `{item.get('id')}` — {item.get('label', '')}" for item in own_icons] or ["- none"]
-    lines += ["", "Built-in icons are listed in studio-guide.md.", "",
+    lines += ["", "Built-in icons are listed in studio-guide.txt.", "",
               f"## Book Formats ({len(formats)})", ""]
     for record in sorted(formats, key=lambda value: (value.get("id"), value.get("version"))):
         spec = record.get("spec") or {}
@@ -341,17 +341,17 @@ def export(projects_root: Path | None = None, output: Path | None = None,
     output.mkdir(parents=True, exist_ok=True)
     (output / "paste-into-instructions.md").write_text(INSTRUCTIONS.read_text(encoding="utf-8"),
                                               encoding="utf-8")
-    (output / "studio-guide.md").write_text(studio_guide(), encoding="utf-8")
-    (output / "my-studio-library.md").write_text(library_markdown(manager), encoding="utf-8")
+    (output / "studio-guide.txt").write_text(studio_guide(), encoding="utf-8")
+    (output / "my-studio-library.txt").write_text(library_markdown(manager), encoding="utf-8")
     (output / "README.txt").write_text(
         "How to use these files in a Claude Project (claude.ai → Projects → New project):\n"
         "1. Open paste-into-instructions.md, copy everything, and paste it into the "
         "project's instructions.\n"
-        "2. Upload studio-guide.md and my-studio-library.md to the project's knowledge.\n"
+        "2. Upload studio-guide.txt and my-studio-library.txt to the project's knowledge.\n"
         "3. Turn on web search in the chat.\n"
         "4. In a new chat, give the niche and paste the competitor data.\n"
         "After you add blocks or pictures in Studio, export again and replace "
-        "my-studio-library.md in the project.\n", encoding="utf-8")
+        "my-studio-library.txt in the project.\n", encoding="utf-8")
     return output
 
 

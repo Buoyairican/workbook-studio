@@ -16,7 +16,7 @@ It writes the **Claude Project Files** folder (kept out of git). In claude.ai,
 create a Project, then:
 
 1. Paste `paste-into-instructions.md` into the project's instructions.
-2. Upload `studio-guide.md` and `my-studio-library.md` as project knowledge.
+2. Upload `studio-guide.txt` and `my-studio-library.txt` as project knowledge.
 
 Give that project a niche and competitor data, and it returns:
 
