@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Workbook Studio</title>
   <link rel="stylesheet" href="/assets/studio.css">
+  <script src="/assets/studio-fill.js" defer></script>
   <script src="/assets/studio.js" defer></script>
 </head>
 <body>
@@ -23,6 +24,7 @@
   <dialog id="new-dialog" class="modal">
     <form id="book-form" novalidate>
       <div class="modal-head"><div><span class="eyebrow">NEW PROJECT</span><h2>Tell us about this book</h2><p>These details shape the prompts and the final print layout.</p></div><button id="close-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
+      <div id="book-fill"></div>
       <div class="form-grid">
         <label class="field">Book category<select name="category_id" id="category-select"><option value="legacy-workbook@1">Classic activity workbook</option></select></label>
         <label class="field">Visual style<select name="style_id" id="style-select"><option value="legacy-monochrome-comic-neue@1">Classic monochrome · Comic Neue</option></select></label>

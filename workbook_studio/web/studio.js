@@ -723,7 +723,12 @@ async function loadDefinitions() {
     renderCategoryFields();
   } catch { /* The built-in category remains available if catalog loading fails. */ }
 }
-function showForm() { $('#form-error').classList.add('hidden'); $('#new-dialog').showModal(); }
+function showForm() {
+  $('#form-error').classList.add('hidden');
+  claudeFill.messages.book = null;
+  $('#book-fill').innerHTML = claudeFillBox('book'); bindClaudeFill($('#book-fill'));
+  $('#new-dialog').showModal();
+}
 
 function latestEnabled(records) {
   const latest = new Map();
@@ -1116,7 +1121,7 @@ function formatV2WizardEditor() {
   const draft = formatV2Draft(), step = state.formatV2Wizard.step;
   const names = FORMAT_STEP_NAMES;
   const back = editingLibrary() ? '<button class="button button-small editor-back" id="format-v2-exit" type="button">← Back to formats</button>' : '';
-  return `<section class="card library-editor format-wizard">${back}<span class="eyebrow">BOOK FORMAT BUILDER</span><h2>${draft.id ? `New protected version of ${safe(draft.label || draft.id)}` : 'Create a Book Format'}</h2><p>Build the inside of a book in four guided steps. Each book made with it asks for its own title-page PDF. Studio blocks missing assets and print problems before activation. Existing books stay pinned to their exact format version.</p><ol class="format-steps">${names.map((name,index) => `<li class="${index + 1 === step ? 'current' : index + 1 < step ? 'done' : ''}"><span>${index + 1 < step ? '✓' : index + 1}</span>${safe(name)}</li>`).join('')}</ol><form id="format-v2-form" data-step="${step}">${formatV2StepBody(step,draft)}<div class="format-wizard-actions">${step > 1 ? '<button class="button" id="format-v2-back" type="button">← Back</button>' : '<span></span>'}${step < names.length ? '<button class="button button-primary" id="format-v2-next" type="button">Continue →</button>' : ''}</div></form></section>`;
+  return `<section class="card library-editor format-wizard">${back}<span class="eyebrow">BOOK FORMAT BUILDER</span><h2>${draft.id && !draft.fromClaude ? `New protected version of ${safe(draft.label || draft.id)}` : 'Create a Book Format'}</h2><p>Build the inside of a book in four guided steps. Each book made with it asks for its own title-page PDF. Studio blocks missing assets and print problems before activation. Existing books stay pinned to their exact format version.</p>${claudeFillBox('format')}<ol class="format-steps">${names.map((name,index) => `<li class="${index + 1 === step ? 'current' : index + 1 < step ? 'done' : ''}"><span>${index + 1 < step ? '✓' : index + 1}</span>${safe(name)}</li>`).join('')}</ol><form id="format-v2-form" data-step="${step}">${formatV2StepBody(step,draft)}<div class="format-wizard-actions">${step > 1 ? '<button class="button" id="format-v2-back" type="button">← Back</button>' : '<span></span>'}${step < names.length ? '<button class="button button-primary" id="format-v2-next" type="button">Continue →</button>' : ''}</div></form></section>`;
 }
 function itemAttention(kind, item) {
   // Orange: needs a new print test before new designs can use it.
@@ -1150,7 +1155,7 @@ function libraryEditor() {
   }
   if (kind === 'blocks') {
     const back = editingLibrary() ? '<button class="button button-small editor-back" id="library-clear" type="button">← Back to blocks</button>' : '';
-    return `<section class="card library-editor">${back}<span class="eyebrow">BLOCK LAB</span><h2>${draft.id ? 'Create a new protected version' : 'Create a block'}</h2><p>Saving creates an immutable version. Existing books stay pinned to their definitions.</p><form id="library-form">${common}${blockLabEditor(spec)}</form></section>`;
+    return `<section class="card library-editor">${back}<span class="eyebrow">BLOCK LAB</span><h2>${draft.id && !draft.fromClaude ? 'Create a new protected version' : 'Create a block'}</h2><p>Saving creates an immutable version. Existing books stay pinned to their definitions.</p>${claudeFillBox('block')}<form id="library-form">${common}${blockLabEditor(spec)}</form></section>`;
   }
   if (formatV2Catalog()) return formatV2WizardEditor();
   return `<section class="card library-editor"><span class="eyebrow">BOOK FORMAT BUILDER</span><h2>Book formats are unavailable</h2><p>Refresh the Library to load the current Book Format builder.</p></section>`;
@@ -1199,7 +1204,7 @@ function renderLibrary() {
   $('#library-retest-all')?.addEventListener('click', (event) => retestAll(event.currentTarget));
   $('#library-clear')?.addEventListener('click', () => {
     state.libraryDrafts[kind] = null; state.libraryError = '';
-    if (kind === 'blocks') { state.blockLabPrompt = ''; state.blockLabPackage = ''; state.blockLabPreview = null; }
+    if (kind === 'blocks') { state.blockLabPrompt = ''; state.blockLabPackage = ''; state.blockLabPreview = null; claudeFill.messages.block = null; }
     state.libraryNotice = ''; renderLibrary();
   });
   // Block Lab uses the form only for native required-field validation. It has
@@ -1237,6 +1242,7 @@ function renderLibrary() {
   });
   bindFormatV2Wizard();
   bindIconMaker();
+  bindClaudeFill($('#main'));
   document.querySelectorAll('[data-library-clone]').forEach((button) => button.addEventListener('click', () => {
     const item = items.find((entry) => definitionKey(entry) === button.dataset.libraryClone);
     if (!item) return;
@@ -1631,7 +1637,7 @@ async function approveBlockLabPackage() {
       method:'POST', body:JSON.stringify({package:preview.payload, approved_fingerprint:preview.fingerprint})
     });
     state.blockLabPackage = ''; state.blockLabPrompt = ''; state.blockLabPreview = null;
-    state.libraryDrafts.blocks = null;
+    state.libraryDrafts.blocks = null; claudeFill.messages.block = null;
     librarySuccess(`${record.label} v${record.version} is saved. It prints well for ages ${(record.package?.proof?.age_bands || []).join(', ')} and is ready for the Book Format builder.`);
     await loadLibrary();
   } catch (error) {
@@ -1827,6 +1833,7 @@ function leaveLibraryEditor() {
   } else if (state.libraryTab === 'categories') {
     state.formatV2Wizard = {step:1, draft:null};
   }
+  claudeFill.messages = {};
   state.libraryError = ''; state.libraryNotice = '';
 }
 window.addEventListener('popstate', async (event) => {
