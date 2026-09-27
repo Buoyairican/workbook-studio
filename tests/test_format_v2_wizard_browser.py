@@ -41,6 +41,16 @@ def _catalog(*, fonts=True):
     }
 
 
+def _two_blocks(catalog):
+    """Pages vary only with at least two blocks, so the wizard asks for two."""
+    catalog["format_v2"]["blocks"].append({
+        "id": "word-trace", "version": 1, "label": "Word Trace",
+        "spec": {"schema_version": 2, "size": "one_fifth",
+                 "assets": {"icons": [], "pictures": [], "fonts": []}},
+    })
+    return catalog
+
+
 def _route_library(page, catalog, posts, uploads=None):
     uploads = uploads if uploads is not None else []
 
@@ -81,7 +91,7 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page()
-            _route_library(page, _catalog(), posts)
+            _route_library(page, _two_blocks(_catalog()), posts)
             page.goto(base)
             page.locator("#open-library").click()
             page.locator('[data-library-tab="categories"]').click()
@@ -99,8 +109,15 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
             page.locator("#format-v2-next").click()
             page.locator(".inline-message").wait_for()
             assert "at least one block" in page.locator(".inline-message").inner_text()
-            page.locator('[data-format-block=""]').check()
+            page.locator('[data-format-block][value="picture-sound@3"]').check()
             assert "5 of 15 page units" in page.locator(".format-wizard").inner_text()
+            page.locator("#format-v2-next").click()
+            # One block can only print the same page again and again.
+            page.locator("#format-v2-next").click()
+            page.locator(".inline-message").wait_for()
+            assert "at least two blocks" in page.locator(".inline-message").inner_text()
+            page.locator("#format-v2-back").click()
+            page.locator('[data-format-block][value="word-trace@1"]').check()
             page.locator("#format-v2-next").click()
 
             # No resources or title-page step: each book uploads its own title page.
@@ -119,9 +136,10 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
                 "schema_version", "description", "supported_trims", "assets", "icons", "pictures",
                 "fonts", "title_page", "page_model", "blocks", "progression", "theme",
             }
-            assert payload["spec"]["blocks"] == [{
-                "ref": {"id": "picture-sound", "version": 3}, "allowed_units": [5],
-            }]
+            assert payload["spec"]["blocks"] == [
+                {"ref": {"id": "picture-sound", "version": 3}, "allowed_units": [5]},
+                {"ref": {"id": "word-trace", "version": 1}, "allowed_units": [3]},
+            ]
             # Exactly the resources the chosen block pins, added automatically.
             assert payload["spec"]["icons"] == [{"id": "apple", "version": 2}]
             assert payload["spec"]["pictures"] == [{"id": "cvc-cat", "version": 1}]
@@ -132,7 +150,7 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
             assert payload["spec"]["page_model"]["layout_revision"] == 2
             assert payload["spec"]["page_model"]["age_band"] == "7-9"
             # ...and blocks that grow to fill their space on the page.
-            assert payload["spec"]["page_model"]["block_fit"] == "fill-2"
+            assert payload["spec"]["page_model"]["block_fit"] == "fill-3"
             assert payload["spec"]["theme"]["block_style"] == "card"
             assert [phase["difficulty"] for phase in payload["spec"]["progression"]["phases"]] == [1, 3, 5]
         finally:
@@ -141,7 +159,7 @@ def test_v2_wizard_takes_resources_from_blocks_then_posts_closed_dynamic_format(
 
 def test_v2_wizard_uploads_a_raw_font_on_review(tmp_path):
     posts, uploads = [], []
-    catalog = _catalog(fonts=False)
+    catalog = _two_blocks(_catalog(fonts=False))
     # This package deliberately has no font dependency, so the freshly uploaded font is enough.
     catalog["format_v2"]["blocks"][0]["spec"]["assets"]["fonts"] = []
     with running_app(tmp_path / "books") as base, sync_playwright() as playwright:
@@ -157,7 +175,8 @@ def test_v2_wizard_uploads_a_raw_font_on_review(tmp_path):
             page.locator("#format-description").fill("CVC pages in my own font.")
             page.locator('[data-format-trim][value="8.5x11"]').uncheck()
             page.locator("#format-v2-next").click()
-            page.locator('[data-format-block=""]').check()
+            page.locator('[data-format-block][value="picture-sound@3"]').check()
+            page.locator('[data-format-block][value="word-trace@1"]').check()
             page.locator("#format-v2-next").click()
             page.locator("#format-v2-next").click()
 

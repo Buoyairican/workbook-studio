@@ -217,7 +217,9 @@ def studio_guide() -> str:
         "automatically, and hides blocks whose pictures are missing.",
         "3. **Progression:** Same level throughout, Easy to hard (Start, Practice and "
         "Challenge phases, 30%/40%/30% of pages), or Custom phases (each with a name, a share "
-        "of pages, a difficulty from 1 to 5, and the blocks it uses).",
+        "of pages, a difficulty from 1 to 5, and the blocks it uses). Every phase needs at "
+        "least 2 different blocks, and 4 or more of mixed sizes keep its pages varied: Studio "
+        "never prints the same page more than 3 times in a row.",
         "4. **Review:** fonts, colours (heading, rule, accent), space between blocks, and block "
         "frame (Card, Outline or Plain). Then \"Run private print test & activate\".",
         "",

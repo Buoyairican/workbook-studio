@@ -21,8 +21,9 @@ Some words the user reads first.
  "description": "Varied grade 2 maths practice.", "age": "7-9", "print_sizes": ["6x9"],
  "blocks": ["picture-sound", "tens-frame", "made-up-block"],
  "progression": "Custom phases",
- "phases": [{"name": "Warm up", "percent": 30, "difficulty": 1, "blocks": ["picture-sound"]},
-            {"name": "Challenge", "percent": 60, "difficulty": 4, "blocks": ["tens-frame"]}],
+ "phases": [{"name": "Warm up", "percent": 30, "difficulty": 1, "blocks": ["picture-sound", "tens-frame"]},
+            {"name": "Challenge", "percent": 60, "difficulty": 4, "blocks": ["tens-frame"]},
+            {"name": "Extra", "percent": 10, "difficulty": 5, "blocks": ["tens-frame", "picture-sound"]}],
  "frame": "outline", "colors": {"heading": "#223344", "rule": "#556677", "accent": "#aa3300"},
  "space_between_blocks": 8}
 ```
@@ -91,6 +92,11 @@ def test_one_pasted_plan_fills_format_block_and_book_forms(tmp_path):
             page.locator("#format-v2-next").click()
             assert page.locator('[name="format-progression-mode"][value="custom"]').is_checked()
             assert page.locator('[data-phase-field="label"]').first.input_value() == "Warm up"
+            # A phase with one block would repeat one page: Studio asks for two.
+            page.locator("#format-v2-next").click()
+            page.locator(".inline-message").wait_for()
+            assert "Too few in: Challenge" in page.locator(".inline-message").inner_text()
+            page.locator('[data-format-phase="1"] [data-phase-block][value="picture-sound"]').check()
             page.locator("#format-v2-next").click()
             assert page.locator("#format-heading-color").input_value() == "#223344"
             assert page.locator("#format-block-style").input_value() == "outline"
@@ -99,9 +105,11 @@ def test_one_pasted_plan_fills_format_block_and_book_forms(tmp_path):
             page.locator("#library-notice").wait_for()
             spec = posts[0]["spec"]
             phases = spec["progression"]["phases"]
-            assert [phase["weight"] for phase in phases] == [33, 67]
-            assert [phase["id"] for phase in phases] == ["warm-up", "challenge"]
-            assert [phase["block_ids"] for phase in phases] == [["picture-sound"], ["tens-frame"]]
+            assert [phase["weight"] for phase in phases] == [30, 60, 10]
+            assert [phase["id"] for phase in phases] == ["warm-up", "challenge", "extra"]
+            assert [phase["block_ids"] for phase in phases] == [
+                ["picture-sound", "tens-frame"], ["picture-sound", "tens-frame"],
+                ["picture-sound", "tens-frame"]]
             assert spec["theme"]["accent_color"] == "#aa3300"
 
             # Block Lab: the saved plan offers its block; one click fills it and
