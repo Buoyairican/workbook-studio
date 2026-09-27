@@ -49,6 +49,11 @@ async function api(path, options={}) {
     } catch { /* fall through to the normal error */ }
   }
   if (!response.ok) {
+    if (response.status === 405 || (response.status === 404 && data.detail === 'Not Found')) {
+      // The page was updated but Studio's program still runs the old version.
+      const outdated = new Error('Studio needs a restart to finish its update. Click Quit Studio at the bottom left, then open Studio again.');
+      outdated.status = response.status; throw outdated;
+    }
     const error = data.error || {};
     if (error.code === 'library_task_running') setTimeout(refreshActivity, 0);
     const headline = error.message || data.detail || '';
@@ -2122,15 +2127,15 @@ document.addEventListener('keydown', (event) => { if (event.key === 'Escape') cl
 window.addEventListener('blur', closeBookMenu);
 window.addEventListener('resize', closeBookMenu);
 async function deleteBook(project) {
-  if (!confirm(`Delete "${project.title}"?\n\nIt leaves your book list. Nothing is erased: its folder, answers and PDFs are moved to the hidden ".deleted" folder next to your books, so it can be restored.`)) return;
+  if (!confirm(`Delete "${project.title}"?\n\nIt leaves your book list. Nothing is erased: its folder, answers and PDFs are kept (in the hidden ".deleted" folder next to your books), so it can be restored.`)) return;
   try {
     await api(`/api/projects/${encodeURIComponent(project.id)}`, {method:'DELETE'});
     const wasOpen = state.current?.id === project.id;
     if (wasOpen) state.current = null;
     await refreshProjects();
     if (wasOpen && !state.libraryOpen) welcome();
-    toast(`"${project.title}" was deleted. Its files were moved to the .deleted folder.`);
-  } catch (error) { toast(error.message); }
+    toast(`"${project.title}" was deleted. Nothing was erased; it can be restored.`);
+  } catch (error) { alert(`"${project.title}" was not deleted.\n\n${error.message}`); }
 }
 
 // --- Sidebar width: drag its right edge; double-click to reset ----------------------

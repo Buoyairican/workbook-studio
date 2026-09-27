@@ -512,30 +512,45 @@ class WorkbookService:
         return created
 
     def delete_project(self, project: str | Path) -> Path:
-        """Move a book out of the list into the hidden ``.deleted`` folder.
+        """Take a book out of the list without erasing anything.
 
-        Nothing is erased: the whole book folder, with its answers and PDFs,
-        can be moved back to restore it.
+        The book folder moves into the hidden ``.deleted`` folder.  Windows
+        refuses to move a folder while any file in it is open (a PDF viewer,
+        File Explorer, OneDrive or antivirus), so Studio retries briefly and
+        then hides the book in place instead: its ``meta.json`` is renamed to
+        ``meta.deleted.json``, which removes it from the list.  Renaming that
+        file back restores the book either way.
         """
         import time
 
         path = self.resolve_project(project)
         bin_folder = self.projects_root / ".deleted"
-        target = bin_folder / f"{path.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = bin_folder / f"{path.name}-{stamp}"
+        suffix = 1
+        while target.exists():
+            suffix += 1
+            target = bin_folder / f"{path.name}-{stamp}-{suffix}"
+        problem = None
+        for attempt in range(4):
+            try:
+                bin_folder.mkdir(exist_ok=True)
+                path.rename(target)
+                return target
+            except OSError as exc:
+                problem = exc
+                time.sleep(0.25 * (attempt + 1))
         try:
-            bin_folder.mkdir(exist_ok=True)
-            suffix = 1
-            while target.exists():
-                suffix += 1
-                target = bin_folder / f"{path.name}-{time.strftime('%Y%m%d-%H%M%S')}-{suffix}"
-            path.rename(target)
+            (path / "meta.json").rename(path / "meta.deleted.json")
+            return path / "meta.deleted.json"
         except OSError as exc:
             raise StudioError(
                 "delete_failed",
-                "This book could not be deleted. Close any open file from its folder and try again.",
-                details=(str(exc),),
+                "Windows would not let Studio delete this book because one of its files is "
+                "open. Close its PDF and any File Explorer window showing its folder, then "
+                "try again.",
+                details=(str(problem), str(exc)),
             ) from None
-        return target
 
     def resolve_project(self, project: str | Path) -> Path:
         try:
