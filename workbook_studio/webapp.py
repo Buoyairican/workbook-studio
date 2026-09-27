@@ -801,6 +801,17 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     def project(project_id: str):
         return _snapshot_data(service.snapshot(project_id))
 
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str):
+        with job_lock:
+            if any(job["project_id"] == project_id and job["state"] in ("queued", "running")
+                   for job in jobs.values()):
+                raise StudioError("project_busy",
+                                  "This book is building or writing right now. Wait for it to "
+                                  "finish, or stop it, then delete it.")
+            moved = service.delete_project(project_id)
+        return {"deleted": project_id, "moved_to": str(moved)}
+
     @app.post("/api/projects/{project_id}/fork")
     async def fork_project(project_id: str, request: Request):
         try:
