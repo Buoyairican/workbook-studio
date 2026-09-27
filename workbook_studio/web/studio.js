@@ -1176,7 +1176,7 @@ function renderLibrary() {
   const emptyMessage = showingPictures ? 'No uploaded pictures yet. Add transparent PNG artwork for objects such as cats, hats, or books.' : kind === 'icons' ? 'No uploaded icons yet. The built-in Lucide icons are still available.' : 'Nothing here yet. Use the designer to add your first item.';
   const sectionLabel = showingPictures ? 'Pictures' : kind === 'icons' ? 'Icons' : labels[kind];
   const editor = showingPictures ? `<section class="card library-editor"><span class="eyebrow">PICTURE LIBRARY</span><h2>Add workbook pictures</h2><p>Pictures are normalized, versioned, and checked before blocks can use them.</p>${bulkPictureEditor()}</section>` : libraryEditor();
-  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">YOUR VERSIONED DESIGN LIBRARY</span><h1>Studio Library</h1><p class="lead">Build from safe layouts, printable icons and pictures, and whole-book formats. New versions never alter your existing books.</p></div><div class="hero-actions"><button class="button" id="library-refresh" type="button">↻ Refresh</button><button class="button" id="claude-export" type="button" title="Save your blocks, pictures and formats for a Claude Project that plans a niche's Book Format">✦ Export for Claude Project</button></div></div><div id="claude-export-result" class="notice notice-success claude-export-result ${state.claudeExport ? '' : 'hidden'}" role="status">${state.claudeExport ? claudeExportMessage(state.claudeExport) : ''}</div><div class="library-tabs" role="tablist" aria-label="Library items">${Object.entries(labels).map(([key,label]) => `<button type="button" class="button ${key === kind ? 'active' : ''}" data-library-tab="${key}" role="tab" aria-selected="${key === kind}">${label}</button>`).join('')}</div>${imageTabs}<div id="library-activity" class="activity-panel hidden" role="status"></div><div id="library-error" class="notice notice-error ${state.libraryError || state.libraryDiagnostics ? '' : 'hidden'}" role="alert">${safe([state.libraryError, state.libraryDiagnostics].filter(Boolean).join('\n'))}</div><div id="library-notice" class="notice notice-success ${state.libraryNotice ? '' : 'hidden'}" role="status">${safe(state.libraryNotice)}</div><div class="library-grid"><section class="card library-list"><h2>${sectionLabel}</h2>${searchBox('library-search', `Search ${showingPictures ? 'pictures' : kind === 'icons' ? 'icons (yours and built-in)' : kind === 'blocks' ? 'blocks' : 'formats'} by name or keyword…`, state.librarySearch[itemKind] || '')}<p>${showingPictures ? 'Disabling hides a picture from new blocks and formats. Existing books keep their exact pinned picture.' : kind === 'categories' ? 'Only tested formats appear when creating a new book. Existing books keep their pinned versions.' : 'Disabling hides a version from new designs; it does not damage books already using it.'}</p>${retestAllButton(kind, showingPictures, items, v2Formats)}<div class="library-scroll">${v2List}${items.length ? items.map((item) => `<article class="library-item ${showingPictures ? 'picture-library-item' : ''} ${itemAttention(itemKind,item)[0]}" data-search="${safe(searchText(item.label, item.id, item.spec?.keywords || [], item.spec?.content_prompt || '', item.spec?.size ? item.spec.size.replaceAll('_',' ') : ''))}">${showingPictures ? `<img class="picture-thumb" src="${safe(picturePreviewUrl(item))}" alt="Preview of ${safe(item.label)}" loading="lazy" decoding="async">` : ''}<div><strong>${safe(item.label)} <span class="library-version">v${item.version}</span>${attentionBadge(itemAttention(itemKind,item)[1])}</strong><small>${safe(item.id)} · ${showingPictures ? (item.active === false || item.enabled === false ? 'Disabled for new designs' : 'Available for new designs') : item.spec?.schema_version === 2 ? (item.available_for_formats === false ? 'Needs a new print test after Studio was updated' : `Ready for Book Formats${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}`) : item.active ? 'Active' : item.enabled ? 'Needs retest' : 'Disabled'}</small><p>${safe(libraryRecordDescription(itemKind,item))}</p>${showingPictures ? pictureItemActions(item) : ''}</div>${showingPictures ? '' : `<div class="button-row">${libraryItemActions(kind,item)}</div>`}</article>`).join('') : v2Formats.length ? '' : `<p class="muted">${emptyMessage}</p>`}${builtIn}</div></section>${editor}</div>`;
+  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">YOUR VERSIONED DESIGN LIBRARY</span><h1>Studio Library</h1><p class="lead">Build from safe layouts, printable icons and pictures, and whole-book formats. New versions never alter your existing books.</p></div><div class="hero-actions"><button class="button" id="library-refresh" type="button">↻ Refresh</button><button class="button" id="claude-export" type="button" title="Save your blocks, pictures and formats for a Claude Project that plans a niche's Book Format">✦ Export for Claude Project</button></div></div><div id="claude-export-result" class="notice notice-success claude-export-result ${state.claudeExport ? '' : 'hidden'}" role="status">${state.claudeExport ? claudeExportMessage(state.claudeExport) : ''}</div><div class="library-tabs" role="tablist" aria-label="Library items">${Object.entries(labels).map(([key,label]) => `<button type="button" class="button ${key === kind ? 'active' : ''}" data-library-tab="${key}" role="tab" aria-selected="${key === kind}">${label}</button>`).join('')}</div>${imageTabs}<div id="library-activity" class="activity-panel hidden" role="status"></div><div id="library-error" class="notice notice-error ${state.libraryError || state.libraryDiagnostics ? '' : 'hidden'}" role="alert">${safe([state.libraryError, state.libraryDiagnostics].filter(Boolean).join('\n'))}</div><div id="library-notice" class="notice notice-success ${state.libraryNotice ? '' : 'hidden'}" role="status">${safe(state.libraryNotice)}</div><div class="library-grid"><section class="card library-list"><h2>${sectionLabel}</h2>${searchBox('library-search', `Search ${showingPictures ? 'pictures' : kind === 'icons' ? 'icons (yours and built-in)' : kind === 'blocks' ? 'blocks' : 'formats'} by name or keyword…`, state.librarySearch[itemKind] || '')}<p>${showingPictures ? 'Disabling hides a picture from new blocks and formats. Existing books keep their exact pinned picture.' : kind === 'categories' ? 'Only tested formats appear when creating a new book. Existing books keep their pinned versions.' : 'Disabling hides a version from new designs; it does not damage books already using it.'}</p>${retestAllButton(kind, showingPictures, items, v2Formats)}${showingPictures && items.length ? pictureBulkBar() : ''}<div class="library-scroll">${v2List}${items.length ? items.map((item) => `<article class="library-item ${showingPictures ? 'picture-library-item' : ''} ${itemAttention(itemKind,item)[0]}" data-search="${safe(searchText(item.label, item.id, item.spec?.keywords || [], item.spec?.content_prompt || '', item.spec?.size ? item.spec.size.replaceAll('_',' ') : ''))}">${showingPictures ? `<label class="picture-select" title="Select for removal"><input type="checkbox" data-picture-select="${safe(item.id)}@${item.version}" ${pictureSelection().has(`${item.id}@${item.version}`) ? 'checked' : ''}><span class="visually-hidden">Select ${safe(item.label)}</span></label>` : ''}${showingPictures ? `<img class="picture-thumb" src="${safe(picturePreviewUrl(item))}" alt="Preview of ${safe(item.label)}" loading="lazy" decoding="async">` : ''}<div><strong>${safe(item.label)} <span class="library-version">v${item.version}</span>${attentionBadge(itemAttention(itemKind,item)[1])}</strong><small>${safe(item.id)} · ${showingPictures ? (item.active === false || item.enabled === false ? 'Disabled for new designs' : 'Available for new designs') : item.spec?.schema_version === 2 ? (item.available_for_formats === false ? 'Needs a new print test after Studio was updated' : `Ready for Book Formats${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}`) : item.active ? 'Active' : item.enabled ? 'Needs retest' : 'Disabled'}</small><p>${safe(libraryRecordDescription(itemKind,item))}</p>${showingPictures ? pictureItemActions(item) : ''}</div>${showingPictures ? '' : `<div class="button-row">${libraryItemActions(kind,item)}</div>`}</article>`).join('') : v2Formats.length ? '' : `<p class="muted">${emptyMessage}</p>`}${builtIn}</div></section>${editor}</div>`;
   renderSidebar();
   remember(libraryView());
   if (placeInlineMessage() && state.inlineError?.kind === 'success') $('#library-notice')?.classList.add('hidden');
@@ -1287,6 +1287,7 @@ function renderLibrary() {
       await loadLibrary(); await loadDefinitions();
     } catch (error) { libraryFailure(error.message); button.disabled = false; }
   }));
+  bindPictureSelection(items);
   document.querySelectorAll('[data-picture-remove]').forEach((button) => button.addEventListener('click', async () => {
     const item = items.find((entry) => `${entry.id}@${entry.version}` === button.dataset.pictureRemove);
     if (!item || !confirm(`Remove ${item.label} v${item.version}? Studio will refuse if a block, Book Format, or existing book still needs it. The version number will never be reused.`)) return;
@@ -1924,6 +1925,49 @@ function placeInlineMessage() {
   (anchor.closest('.button-row') || anchor).after(box);
   box.scrollIntoView({block:'nearest', behavior:'smooth'});
   return true;
+}
+function pictureSelection() {
+  if (!(state.pictureSelection instanceof Set)) state.pictureSelection = new Set();
+  return state.pictureSelection;
+}
+function pictureBulkBar() {
+  const count = pictureSelection().size;
+  return `<div class="button-row picture-bulk-bar"><button class="button button-small" type="button" id="picture-select-shown">Select all shown</button><button class="button button-small" type="button" id="picture-select-clear" ${count ? '' : 'disabled'}>Clear</button><button class="button button-small button-danger" type="button" id="picture-remove-selected" ${count ? '' : 'disabled'}>Remove selected (${count})</button></div>`;
+}
+function updatePictureBulkBar() {
+  const count = pictureSelection().size;
+  const remove = $('#picture-remove-selected'); if (remove) { remove.disabled = !count; remove.textContent = `Remove selected (${count})`; }
+  const clear = $('#picture-select-clear'); if (clear) clear.disabled = !count;
+}
+function bindPictureSelection(items) {
+  document.querySelectorAll('[data-picture-select]').forEach((box) => box.addEventListener('change', () => {
+    if (box.checked) pictureSelection().add(box.dataset.pictureSelect); else pictureSelection().delete(box.dataset.pictureSelect);
+    updatePictureBulkBar();
+  }));
+  $('#picture-select-shown')?.addEventListener('click', () => {
+    document.querySelectorAll('article:not(.hidden) [data-picture-select]').forEach((box) => { box.checked = true; pictureSelection().add(box.dataset.pictureSelect); });
+    updatePictureBulkBar();
+  });
+  $('#picture-select-clear')?.addEventListener('click', () => {
+    pictureSelection().clear();
+    document.querySelectorAll('[data-picture-select]').forEach((box) => { box.checked = false; });
+    updatePictureBulkBar();
+  });
+  $('#picture-remove-selected')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const chosen = items.filter((item) => pictureSelection().has(`${item.id}@${item.version}`));
+    if (!chosen.length) return;
+    if (!confirm(`Remove ${chosen.length} picture${chosen.length === 1 ? '' : 's'}? Studio keeps any that a block, Book Format, or book still uses. Removed version numbers are never reused.`)) return;
+    button.disabled = true; button.textContent = 'Removing…'; state.libraryError = '';
+    try {
+      const result = await api('/api/library/pictures/bulk-delete', {method:'POST', body:JSON.stringify({items:chosen.map((item) => ({id:item.id, version:item.version}))})});
+      result.removed.forEach((item) => pictureSelection().delete(`${item.id}@${item.version}`));
+      const removed = `${result.removed.length} picture${result.removed.length === 1 ? '' : 's'} removed.`;
+      if (result.failed.length) libraryFailure(`${removed} ${result.failed.length} kept:\n${result.failed.map((item) => `• ${item.id} v${item.version}: ${item.message}`).join('\n')}`);
+      else librarySuccess(removed);
+      await loadLibrary(); await loadDefinitions();
+    } catch (error) { libraryFailure(error.message); button.disabled = false; updatePictureBulkBar(); }
+  });
 }
 function needsRetest(kind, item) {
   if (kind === 'blocks') return item.spec?.schema_version === 2 && item.available_for_formats === false;

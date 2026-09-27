@@ -1304,8 +1304,10 @@ class GuidedManager:
 
             for block in self.store.list("block"):
                 spec = block.get("spec")
-                assets = spec.get("assets") if isinstance(spec, dict) else None
-                refs = assets.get("pictures") if isinstance(assets, dict) else []
+                assets = spec.get("assets", {}) if isinstance(spec, dict) else None
+                # Blocks made before pictures existed (and icon-only blocks)
+                # have no picture list: they use no pictures.
+                refs = assets.get("pictures", []) if isinstance(assets, dict) else None
                 if not isinstance(refs, list):
                     raise _error(
                         "library_dependency_unknown",
