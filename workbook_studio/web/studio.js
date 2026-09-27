@@ -72,7 +72,10 @@ function renderSidebar() {
     <button class="project-link ${state.current?.id === project.id ? 'active' : ''}" data-project="${safe(project.id)}" type="button" title="${safe(project.title)}">
       <strong>${safe(project.title)}</strong><span>${project.managed ? (project.latest_pdf ? 'PDF ready' : 'In progress') : 'Existing book · read-only'}</span>
     </button>`).join('');
-  document.querySelectorAll('[data-project]').forEach((button) => button.addEventListener('click', () => openProject(button.dataset.project)));
+  document.querySelectorAll('[data-project]').forEach((button) => {
+    button.addEventListener('click', () => openProject(button.dataset.project));
+    button.addEventListener('contextmenu', (event) => { event.preventDefault(); showBookMenu(button.dataset.project, event.clientX, event.clientY); });
+  });
   $('#open-library').classList.toggle('active', state.libraryOpen);
 }
 
@@ -2096,6 +2099,38 @@ function bindChoiceSearches() {
     };
     input.addEventListener('input', filter); filter();
   });
+}
+
+// --- Right-click a book: delete it -----------------------------------------------------
+function closeBookMenu() { $('#book-menu')?.remove(); }
+function showBookMenu(projectId, x, y) {
+  closeBookMenu();
+  const project = state.projects.find((item) => item.id === projectId); if (!project) return;
+  const menu = document.createElement('div');
+  menu.id = 'book-menu'; menu.className = 'book-menu'; menu.setAttribute('role', 'menu');
+  menu.innerHTML = `<div class="book-menu-title">${safe(project.title)}</div><button type="button" role="menuitem" data-book-menu="open">Open</button><button type="button" role="menuitem" class="book-menu-danger" data-book-menu="delete">Delete book…</button>`;
+  document.body.append(menu);
+  const box = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x, window.innerWidth - box.width - 8)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - box.height - 8)}px`;
+  menu.querySelector('[data-book-menu="open"]').addEventListener('click', () => { closeBookMenu(); openProject(projectId); });
+  menu.querySelector('[data-book-menu="delete"]').addEventListener('click', () => { closeBookMenu(); deleteBook(project); });
+  menu.querySelector('button').focus();
+}
+document.addEventListener('click', (event) => { if (!event.target.closest('#book-menu')) closeBookMenu(); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeBookMenu(); });
+window.addEventListener('blur', closeBookMenu);
+window.addEventListener('resize', closeBookMenu);
+async function deleteBook(project) {
+  if (!confirm(`Delete "${project.title}"?\n\nIt leaves your book list. Nothing is erased: its folder, answers and PDFs are moved to the hidden ".deleted" folder next to your books, so it can be restored.`)) return;
+  try {
+    await api(`/api/projects/${encodeURIComponent(project.id)}`, {method:'DELETE'});
+    const wasOpen = state.current?.id === project.id;
+    if (wasOpen) state.current = null;
+    await refreshProjects();
+    if (wasOpen && !state.libraryOpen) welcome();
+    toast(`"${project.title}" was deleted. Its files were moved to the .deleted folder.`);
+  } catch (error) { toast(error.message); }
 }
 
 // --- Sidebar width: drag its right edge; double-click to reset ----------------------

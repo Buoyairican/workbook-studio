@@ -511,6 +511,32 @@ class WorkbookService:
             pass  # The new project is already durable and usable.
         return created
 
+    def delete_project(self, project: str | Path) -> Path:
+        """Move a book out of the list into the hidden ``.deleted`` folder.
+
+        Nothing is erased: the whole book folder, with its answers and PDFs,
+        can be moved back to restore it.
+        """
+        import time
+
+        path = self.resolve_project(project)
+        bin_folder = self.projects_root / ".deleted"
+        target = bin_folder / f"{path.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+        try:
+            bin_folder.mkdir(exist_ok=True)
+            suffix = 1
+            while target.exists():
+                suffix += 1
+                target = bin_folder / f"{path.name}-{time.strftime('%Y%m%d-%H%M%S')}-{suffix}"
+            path.rename(target)
+        except OSError as exc:
+            raise StudioError(
+                "delete_failed",
+                "This book could not be deleted. Close any open file from its folder and try again.",
+                details=(str(exc),),
+            ) from None
+        return target
+
     def resolve_project(self, project: str | Path) -> Path:
         try:
             path = contained_child(self.projects_root, project)
