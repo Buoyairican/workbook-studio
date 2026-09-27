@@ -353,6 +353,36 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         )
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
+    @app.post("/api/library/pictures/bulk-delete")
+    async def delete_library_pictures(request: Request):
+        """Remove many pictures; each one still passes the in-use checks."""
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        try:
+            body = json.loads(await _limited_body(request, 200_000))
+        except ValueError:
+            raise StudioError("invalid_picture_selection", "Choose the pictures to remove.") from None
+        items = body.get("items") if isinstance(body, dict) else None
+        if (not isinstance(items, list) or not 1 <= len(items) <= 2000
+                or any(not isinstance(item, dict) or set(item) != {"id", "version"}
+                       or not isinstance(item["id"], str) or type(item["version"]) is not int
+                       for item in items)):
+            raise StudioError("invalid_picture_selection", "Choose the pictures to remove.")
+
+        def remove_all():
+            removed, failed = [], []
+            for item in items:
+                try:
+                    manager.delete_picture(item["id"], item["version"])
+                    removed.append(item)
+                except StudioError as exc:
+                    failed.append({**item, "message": " ".join((exc.message, *exc.details))})
+            return {"removed": removed, "failed": failed}
+
+        result = await then_reload(remove_all)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     @app.delete("/api/library/pictures/{definition_id}/{version}")
     async def delete_library_picture(definition_id: str, version: int):
         manager = service.guided_manager
