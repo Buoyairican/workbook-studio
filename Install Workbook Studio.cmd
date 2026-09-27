@@ -32,8 +32,9 @@ if errorlevel 1 (
 )
 .venv\Scripts\python.exe scripts\prepare_icons.py
 if errorlevel 1 goto failed
+call "%~dp0Create Desktop Icon.cmd" /quiet
 echo.
-echo Installation complete. Double-click "Launch Workbook Studio.cmd" to start.
+echo Installation complete. Double-click the Workbook Studio icon on your desktop to start.
 pause
 exit /b 0
 :failed
