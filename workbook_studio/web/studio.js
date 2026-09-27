@@ -237,7 +237,9 @@ async function fetchRepair(projectId) {
     state.repair = null;
     state.repairBatch = null;
     state.repairDraft = '';
-    state.repairError = `Could not check whether any pages need revision. Refresh this project to try again. ${error.message}`;
+    // Books made with a Book Format have no saved-batch repair: nothing to show.
+    state.repairError = error.code === 'unsupported_repair' ? '' :
+      `Could not check whether any pages need revision. Refresh this project to try again. ${error.message}`;
   }
 }
 
