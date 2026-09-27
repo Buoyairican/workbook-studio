@@ -169,7 +169,7 @@ def test_schema_accepts_fill_only_with_the_current_page_design():
         broken["page_model"].update({"layout_revision": 2, "block_fit": "fill", **change})
         with pytest.raises(FormatV2ValidationError, match=message):
             base.validated_format(broken)
-    assert format_v2_capabilities()["block_fits"] == ["fill", "fill-2"]
+    assert format_v2_capabilities()["block_fits"] == ["fill", "fill-2", "fill-3"]
 
 
 def test_fill_runtimes_live_in_their_own_file():

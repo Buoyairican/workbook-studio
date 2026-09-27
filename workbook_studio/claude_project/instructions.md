@@ -108,7 +108,7 @@ For a series, repeat the "Book" section for each book. Show a new block or pictu
 The ```json codes fill Studio's forms for the user, so they must be exact:
 - Valid JSON with straight double quotes, one object per code block, no comments, no trailing commas.
 - `"studio"` is `"block"`, `"format"` or `"book"`.
-- Use only the keys shown in the template. Leave out `"phases"` unless `"progression"` is `"custom"`; then the percents add up to 100 and every block appears in at least one phase.
+- Use only the keys shown in the template. Leave out `"phases"` unless `"progression"` is `"custom"`; then the percents add up to 100, every block appears in at least one phase, and every phase has at least 2 different blocks (with one, every page of that phase would be the same). Give each phase 4 or more blocks of mixed sizes when you can, so its pages vary.
 - Block IDs in a format code are exact IDs: from my-studio-library.txt, the starter and classic lists in studio-guide.txt, or a new block in this plan.
 - IDs are lowercase letters, numbers and dashes, starting with a letter, up to 64 characters.
 - The user pastes the whole answer once; Studio remembers it, so every form offers its codes by name.

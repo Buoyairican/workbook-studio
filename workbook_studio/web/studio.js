@@ -1405,6 +1405,13 @@ function validateFormatV2Step(step, draft) {
       if (missing.length) return `Upload and validate one title-page PDF for: ${missing.join(', ')}.`;
     }
   }
+  if (step === 5) {
+    // A phase with one activity can only print the same page again and again.
+    const thin = formatProgressionPhases(draft).filter((phase) => new Set(phase.block_ids).size < 2);
+    if (thin.length) return draft.progression.mode === 'custom' ?
+      `Give every phase at least two different blocks, so its pages can vary. Too few in: ${thin.map((phase) => phase.label || phase.id).join(', ')}.` :
+      'Choose at least two blocks in Blocks, so the pages can vary.';
+  }
   if (step === 5 && draft.progression.mode === 'custom') {
     const phases = draft.progression.phases;
     if (!phases.length) return 'Add at least one custom phase.';
@@ -1519,7 +1526,7 @@ function buildFormatV2Payload(draft) {
     schema_version:2, description:draft.description, supported_trims:[...draft.trims], assets,
     icons:draft.icons.map(ref), pictures:(draft.pictures || []).map(ref),
     fonts:{body:ref(draft.fonts.body),heading:ref(draft.fonts.heading)},
-    title_page:title, page_model:{kind:'vertical-units',units:15,slot_padding_pt:Number(draft.page.slot_padding_pt),max_slots:5,layout_revision:2,age_band:draft.page.age_band || '7-9',block_fit:'fill-2'},
+    title_page:title, page_model:{kind:'vertical-units',units:15,slot_padding_pt:Number(draft.page.slot_padding_pt),max_slots:5,layout_revision:2,age_band:draft.page.age_band || '7-9',block_fit:'fill-3'},
     blocks, progression:{mode:draft.progression.mode,allocation:'largest-remainder',phases:formatProgressionPhases(draft)},
     theme:{...draft.theme}
   }};
