@@ -13,6 +13,7 @@ from workbook_studio.block_lab import build_block_ai_prompt
 from workbook_studio.block_packages import (
     BlockPackageValidationError, package_css, validate_block_package,
 )
+from workbook_studio.definitions import default_registry
 from workbook_studio.guided_manager import GuidedManager
 from workbook_studio.starter_blocks import starter_blocks
 
@@ -178,3 +179,16 @@ def test_library_button_adds_the_starter_pack(tmp_path, monkeypatch):
             page.get_by_text("Sound Boxes", exact=False).first.wait_for()
         finally:
             chromium.close()
+
+
+def test_removed_ready_made_block_can_be_added_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(GuidedManager, "_proof_block_package", staticmethod(
+        lambda package, **_: {"trims": {}, "fixture": "maximum", "age_bands": ["7-9"]}))
+    manager = GuidedManager(tmp_path / "books", default_registry())
+    first = starter_blocks()[0]["id"]
+    manager.install_starter_blocks()
+    assert manager.delete("block", first, 1) is True
+    result = manager.install_starter_blocks()
+    assert result["installed"] == [first]
+    assert [item["version"] for item in manager.store.list("block")
+            if item["id"] == first] == [2]

@@ -999,6 +999,9 @@ class GuidedManager:
             if package["id"] in existing:
                 skipped.append(package["id"])
                 continue
+            # A removed block keeps its old version numbers reserved, so a
+            # reinstall takes the next free version instead of version 1.
+            package = {**package, "version": self.store.next_version("block", package["id"])}
             self.publish_block_package(package)
             installed.append(package["id"])
         return {"installed": installed, "skipped": skipped}
