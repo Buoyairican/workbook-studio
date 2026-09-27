@@ -210,7 +210,12 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                         return JSONResponse(status_code=413, content={"error": "The request is too large."})
                 except ValueError:
                     return JSONResponse(status_code=400, content={"error": "Invalid request size."})
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/assets/"):
+            # After an update the browser must fetch the new page and scripts
+            # instead of reusing yesterday's copy from its cache.
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.get("/")
     def home():
