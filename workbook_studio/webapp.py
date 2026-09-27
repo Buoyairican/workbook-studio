@@ -715,6 +715,37 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             set_enabled, f"{definition_id} v{version} was updated.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
+    @app.post("/api/library/{kind}/bulk-delete")
+    async def delete_library_definitions(kind: str, request: Request):
+        """Remove many icons or blocks; each one still passes the in-use checks."""
+        kind = {"icons": "icon", "blocks": "block"}.get(kind)
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        try:
+            body = json.loads(await _limited_body(request, 200_000))
+        except ValueError:
+            raise StudioError("invalid_library_selection", "Choose the items to remove.") from None
+        items = body.get("items") if isinstance(body, dict) else None
+        if (kind is None or not isinstance(items, list) or not 1 <= len(items) <= 2000
+                or any(not isinstance(item, dict) or set(item) != {"id", "version"}
+                       or not isinstance(item["id"], str) or type(item["version"]) is not int
+                       for item in items)):
+            raise StudioError("invalid_library_selection", "Choose the items to remove.")
+
+        def remove_all():
+            removed, failed = [], []
+            for item in items:
+                try:
+                    manager.delete(kind, item["id"], item["version"])
+                    removed.append(item)
+                except StudioError as exc:
+                    failed.append({**item, "message": " ".join((exc.message, *exc.details))})
+            return {"removed": removed, "failed": failed}
+
+        result = await then_reload(remove_all)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     @app.delete("/api/library/{kind}/{definition_id}/{version}")
     def delete_library_definition(kind: str, definition_id: str, version: int):
         kind = {"icons": "icon", "blocks": "block", "categories": "category"}.get(kind, kind)

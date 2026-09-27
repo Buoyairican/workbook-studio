@@ -45,3 +45,26 @@ def test_bulk_removal_removes_free_pictures_and_keeps_those_in_use(tmp_path):
         status, _ = request(app, "/api/library/pictures/bulk-delete", method="POST",
                             token=token, data={"items": "all"})
         assert status == 400
+
+
+def test_bulk_removal_works_for_blocks_and_icons(tmp_path):
+    manager = _library(tmp_path / "books")
+    manager.store.publish("block", "spare-block", "Spare Block", {
+        "schema_version": 2, "id": "spare-block", "version": 1, "label": "Spare Block",
+        "assets": {"icons": [], "pictures": [], "fonts": []}})
+    with running_app(tmp_path / "books") as app:
+        token = request(app, "/api/session")[1]["token"]
+        status, result = request(app, "/api/library/blocks/bulk-delete", method="POST",
+                                 token=token, data={"items": [
+                                     {"id": "spare-block", "version": 1},
+                                     {"id": "old-block", "version": 1}]})
+        assert status == 200
+        assert sorted(item["id"] for item in result["removed"]) == ["old-block", "spare-block"]
+        status, library = request(app, "/api/library", token=token)
+        assert [item["id"] for item in library["blocks"]] == ["cat-block"]
+        status, result = request(app, "/api/library/icons/bulk-delete", method="POST",
+                                 token=token, data={"items": [{"id": "nope", "version": 1}]})
+        assert status == 200 and [item["id"] for item in result["failed"]] == ["nope"]
+        status, _ = request(app, "/api/library/formats/bulk-delete", method="POST",
+                            token=token, data={"items": [{"id": "x", "version": 1}]})
+        assert status == 400
