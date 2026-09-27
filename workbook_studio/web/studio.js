@@ -69,7 +69,7 @@ function toast(message) {
 function renderSidebar() {
   $('#book-count').textContent = state.projects.length;
   $('#project-list').innerHTML = state.projects.map((project) => `
-    <button class="project-link ${state.current?.id === project.id ? 'active' : ''}" data-project="${safe(project.id)}" type="button">
+    <button class="project-link ${state.current?.id === project.id ? 'active' : ''}" data-project="${safe(project.id)}" type="button" title="${safe(project.title)}">
       <strong>${safe(project.title)}</strong><span>${project.managed ? (project.latest_pdf ? 'PDF ready' : 'In progress') : 'Existing book · read-only'}</span>
     </button>`).join('');
   document.querySelectorAll('[data-project]').forEach((button) => button.addEventListener('click', () => openProject(button.dataset.project)));
@@ -2097,6 +2097,38 @@ function bindChoiceSearches() {
     input.addEventListener('input', filter); filter();
   });
 }
+
+// --- Sidebar width: drag its right edge; double-click to reset ----------------------
+const SIDEBAR_WIDTH = 'studio-sidebar-width';
+function setSidebarWidth(width, save=false) {
+  const clamped = Math.round(Math.min(Math.max(width, 220), Math.min(640, window.innerWidth * 0.6)));
+  document.documentElement.style.setProperty('--sidebar-width', `${clamped}px`);
+  if (save) { try { localStorage.setItem(SIDEBAR_WIDTH, String(clamped)); } catch { /* width is a convenience */ } }
+}
+(() => {
+  try { const saved = Number(localStorage.getItem(SIDEBAR_WIDTH)); if (saved) setSidebarWidth(saved); } catch { /* use the default width */ }
+  const handle = $('#sidebar-resizer'); if (!handle) return;
+  handle.addEventListener('pointerdown', (event) => {
+    event.preventDefault(); handle.setPointerCapture(event.pointerId);
+    document.body.classList.add('resizing-sidebar');
+    const move = (moved) => setSidebarWidth(moved.clientX - $('.sidebar').getBoundingClientRect().left);
+    const stop = () => {
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', stop);
+      document.body.classList.remove('resizing-sidebar');
+      setSidebarWidth($('.sidebar').getBoundingClientRect().width, true);
+    };
+    handle.addEventListener('pointermove', move); handle.addEventListener('pointerup', stop);
+  });
+  handle.addEventListener('dblclick', () => {
+    document.documentElement.style.removeProperty('--sidebar-width');
+    try { localStorage.removeItem(SIDEBAR_WIDTH); } catch { /* nothing saved */ }
+  });
+  handle.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    setSidebarWidth($('.sidebar').getBoundingClientRect().width + (event.key === 'ArrowRight' ? 20 : -20), true);
+  });
+})();
 
 $('#new-book').addEventListener('click', showForm);
 $('#open-library').addEventListener('click', openLibrary);
