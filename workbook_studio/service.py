@@ -147,6 +147,9 @@ class WorkbookService:
     ) -> ProjectSnapshot:
         category = self._category_for_project(project)
         if category.runtime is not None:
+            from .plan_variety import rescue_outline
+
+            payload = rescue_outline(category.runtime, self, project, stage, payload)
             return category.runtime.accept_response(
                 self, project, stage, payload, batch_number=batch_number,
             )
