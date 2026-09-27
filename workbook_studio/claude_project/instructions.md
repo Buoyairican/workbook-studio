@@ -56,25 +56,35 @@ Promises: <2–4 short phrases: what the book really gives>
 Does not promise: <what we must not claim>
 Edge over competitors: <one line from the review gaps>
 
-### Format (Studio Library → Book Formats)
-- Format ID: <lowercase-with-dashes> · Name: <name>
-- Description: <one sentence>
-- Print sizes: <6×9 / 8.5×11> · Reader age: <4-6 / 7-9 / 10-11 / 12-14>
-- Progression: <Same level throughout / Easy to hard / Custom phases: name, % of pages, difficulty 1-5, blocks in each>
-- Block frame: <Card / Outline / Plain> · Colours: heading <#hex>, rule <#hex>, accent <#hex>
-
+### Blocks
 | # | Block | Block ID | Size | Have it? | Why |
 |---|-------|----------|------|----------|-----|
 | 1 | ... | ... | Full / 1/3 / 1/5 | Yes / New / Add starter / Add classic | ... |
 
-### New blocks (Studio Library → Blocks → Build a new activity with AI)
+### New blocks (paste each code in Studio Library → Blocks → Fill from Claude)
 #### <Name>
-- Block ID: `<id>`
-- Name: <name>
-- Block size: <Small · 1/5 page / Medium · 1/3 page / Full page>
-- What should the child do?
+```json
+{"studio": "block", "id": "<id>", "name": "<name>", "size": "<one_fifth / one_third / full>",
+ "goal": "<what the child does; the pictures to use, by picture ID; which parts change from page to page and their limits (e.g. 3 to 5 pictures, words up to 8 letters); the reader age; the answer the answer key shows>"}
 ```
-<paste-ready goal: what the child does; the pictures to use, by picture ID; which parts change from page to page and their limits (e.g. "3 to 5 pictures", "words up to 8 letters"); the reader age; the answer the answer key shows>
+
+### Format code (paste in Studio Library → Book Formats → Fill from Claude, after the new blocks are saved)
+```json
+{"studio": "format", "id": "<lowercase-with-dashes>", "name": "<name>",
+ "description": "<one sentence>", "age": "<4-6 / 7-9 / 10-11 / 12-14>",
+ "print_sizes": ["6x9", "8.5x11"],
+ "blocks": ["<block id>", "..."],
+ "progression": "<flat / easy-to-hard / custom>",
+ "phases": [{"name": "<name>", "percent": 30, "difficulty": 1, "blocks": ["<block id>"]}],
+ "frame": "<card / outline / plain>",
+ "colors": {"heading": "#hex", "rule": "#hex", "accent": "#hex"}}
+```
+
+### Book code (paste in + New workbook → Fill from Claude, after the format is active)
+```json
+{"studio": "book", "format": "<format id>", "topic": "<niche in a few words>",
+ "title": "<title>", "author": "<author name, or empty if the user has not given it>",
+ "age": "<grade and ages, e.g. grade 2 (ages 7-8)>", "print_size": "<6x9 / 8.5x11>", "pages": 80}
 ```
 
 ### Pictures to make (Studio Library → Images → Upload transparent PNG pictures; the file name becomes the picture ID)
@@ -91,7 +101,17 @@ Image prompt (one per picture, for ChatGPT images):
 - [ ] <only real risks, each with the exact search to run>
 ````
 
-For a series, repeat the "Book" section for each book. Show a new block or picture only once: in later books, write "(see Book <n>)".
+For a series, repeat the "Book" section for each book. Show a new block or picture only once: in later books, write "(see Book <n>)". Every book still gets its own format code and book code.
+
+## Fill codes
+
+The ```json codes fill Studio's forms for the user, so they must be exact:
+- Valid JSON with straight double quotes, one object per code block, no comments, no trailing commas.
+- `"studio"` is `"block"`, `"format"` or `"book"`.
+- Use only the keys shown in the template. Leave out `"phases"` unless `"progression"` is `"custom"`; then the percents add up to 100 and every block appears in at least one phase.
+- Block IDs in a format code are exact IDs: from my-studio-library.txt, the starter and classic lists in studio-guide.txt, or a new block in this plan.
+- IDs are lowercase letters, numbers and dashes, starting with a letter, up to 64 characters.
+- The user pastes the whole answer once; Studio remembers it, so every form offers its codes by name.
 
 ## Picture prompts
 

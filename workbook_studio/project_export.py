@@ -186,8 +186,8 @@ def studio_guide() -> str:
         "",
         "## Making a new block",
         "",
-        "In Studio Library → Blocks → **Build a new activity with AI**, the user enters four "
-        "things:",
+        "In Studio Library → Blocks → **Build a new activity with AI**, the user fills four "
+        "fields (a block fill code fills them all, see Fill codes):",
         "",
         "1. Block ID (lowercase-with-dashes);",
         "2. Name;",
@@ -209,7 +209,8 @@ def studio_guide() -> str:
         "",
         "## Making a Book Format",
         "",
-        "Studio Library → Book Formats has four steps:",
+        "Studio Library → Book Formats has four steps (a format fill code fills them all, see "
+        "Fill codes):",
         "",
         "1. **Basics:** ID, name, description, print sizes (6×9, 8.5×11 or both), reader age.",
         "2. **Blocks:** tick the blocks. Studio adds the icons, pictures and fonts they need "
@@ -219,6 +220,28 @@ def studio_guide() -> str:
         "of pages, a difficulty from 1 to 5, and the blocks it uses).",
         "4. **Review:** fonts, colours (heading, rule, accent), space between blocks, and block "
         "frame (Card, Outline or Plain). Then \"Run private print test & activate\".",
+        "",
+        "## Fill codes",
+        "",
+        "Every form in Studio has a **Fill from Claude** box: Library → Blocks, Library → Book "
+        "Formats and + New workbook. The user pastes a code, or the whole plan, and Studio "
+        "fills the form; the user checks it and presses Studio's own buttons. Studio remembers "
+        "the last pasted plan and offers each of its codes by name in the matching form. A "
+        "code is one JSON object with a `studio` key:",
+        "",
+        "- `block`: `id`, `name`, `size` (`one_fifth`, `one_third` or `full`), `goal` (the "
+        "\"What should the child do?\" text). Studio then writes the ChatGPT instructions at once.",
+        "- `format`: `id`, `name`, `description`, `age` (`4-6`, `7-9`, `10-11` or `12-14`), "
+        "`print_sizes` (`[\"6x9\", \"8.5x11\"]`), `blocks` (block IDs; Studio takes the newest "
+        "saved version that fits the age), `progression` (`flat`, `easy-to-hard` or `custom`), "
+        "`phases` (only for custom: `name`, `percent`, `difficulty` 1-5, `blocks`), `frame` "
+        "(`card`, `outline` or `plain`), `colors` (`heading`, `rule`, `accent` as #rrggbb), "
+        "optional `space_between_blocks` (0-18 points). A block that is not saved yet is "
+        "listed as missing, so new blocks are saved before the format is filled.",
+        "- `book`: `format` (the format ID; it must be active), `topic`, `title`, `author`, "
+        "`age` (free text such as \"grade 2 (ages 7-8)\"), `print_size` (`6x9` or `8.5x11`), "
+        "`pages` (even, 18-822). Studio has no subtitle field; the subtitle goes on the cover "
+        "and the Amazon listing.",
         "",
         "## Ready-made blocks (one click: Blocks → Add starter blocks / Add classic blocks)",
         "",

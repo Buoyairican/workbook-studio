@@ -13,7 +13,7 @@ import test_picture_assets as pictures
 
 def test_instructions_ask_for_a_short_paste_ready_plan_and_kdp_safety():
     text = project_export.INSTRUCTIONS.read_text(encoding="utf-8")
-    for phrase in ("What should the child do?", "Build a new activity with AI",
+    for phrase in ("Fill from Claude", "## Fill codes",
                    "Upload transparent PNG pictures", "Pictures over icons",
                    "Series without repetition", "tmsearch.uspto.gov",
                    "Check before publishing", "never write them", "no introduction"):
@@ -81,3 +81,15 @@ def test_studio_library_button_exports_next_to_the_books_folder(tmp_path):
     folder = tmp_path / "Claude Project Files"
     assert sorted(path.name for path in folder.iterdir()) == [
         "README.txt", "my-studio-library.txt", "paste-into-instructions.md", "studio-guide.txt"]
+
+
+def test_planner_fill_code_templates_are_valid_json_for_every_form():
+    import json
+    import re
+
+    from workbook_studio.project_export import INSTRUCTIONS, studio_guide
+
+    codes = [json.loads(block) for block in
+             re.findall(r"```json\n(.*?)\n```", INSTRUCTIONS.read_text(encoding="utf-8"), re.S)]
+    assert [code["studio"] for code in codes] == ["block", "format", "book"]
+    assert "## Fill codes" in studio_guide()

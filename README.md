@@ -20,11 +20,16 @@ create a Project, then:
 
 Give that project a niche and competitor data, and it returns:
 
-- the blocks to reuse and the new blocks to build, with the exact Block Lab fields;
+- the blocks to reuse and the new blocks to build;
 - the pictures to make, with image prompts;
 - the Book Format settings;
 - titles and subtitles, for one book or a grade series;
 - KDP checks.
+
+The blocks, Book Format and book come as small fill codes. Paste Claude's whole
+answer into any **Fill from Claude** box (Library → Blocks, Library → Book
+Formats, or + New workbook) and Studio fills that form. It remembers the plan,
+so each form then offers its codes by name.
 
 Export again after changing your library, and replace the library file.
 
