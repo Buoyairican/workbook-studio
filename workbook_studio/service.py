@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import threading
 import unicodedata
 import uuid
 from datetime import datetime, timezone
@@ -55,6 +57,10 @@ class WorkbookService:
         self.projects_root = projects_root.resolve()
         base_registry = registry or default_registry()
         self.guided_manager = None
+        # project name -> (registry, file signature, snapshot); see snapshot().
+        self._snapshots: dict[str, tuple] = {}
+        self._snapshot_lock = threading.Lock()
+        self._book_locks: dict[str, threading.Lock] = {}
         if registry is None:
             from .guided_manager import GuidedManager
 
@@ -145,6 +151,7 @@ class WorkbookService:
         self, project: str | Path, stage: Stage | str,
         payload: str | dict, *, batch_number: int | None = None,
     ) -> ProjectSnapshot:
+        self._forget_snapshot(project)
         category = self._category_for_project(project)
         if category.runtime is not None:
             from .plan_variety import rescue_outline
@@ -172,6 +179,7 @@ class WorkbookService:
         from .build import build_pdf
         from .repair import project_lock
 
+        self._forget_snapshot(project)
         category = self._category_for_project(project)
         if category.runtime is not None:
             return category.runtime.build_pdf(self, project, progress=progress)
@@ -188,6 +196,7 @@ class WorkbookService:
         return runtime.title_pdf_status(self, project)
 
     def save_title_pdf(self, project: str | Path, raw: bytes) -> dict:
+        self._forget_snapshot(project)
         category = self._category_for_project(project)
         runtime = category.runtime
         if runtime is None or not hasattr(runtime, "save_title_pdf"):
@@ -236,6 +245,7 @@ class WorkbookService:
         """Validate a complete batch and keep the exact prior version."""
         from .repair import project_lock, revise_batch
 
+        self._forget_snapshot(project)
         category = self._category_for_project(project)
         if category.runtime is not None:
             raise StudioError(
@@ -604,8 +614,65 @@ class WorkbookService:
                 ))
         return tuple(sorted(projects, key=lambda item: item.title.casefold()))
 
+    @staticmethod
+    def _files_signature(path: Path) -> tuple:
+        """Every file in a book folder with its size and change time.
+
+        Checking a book reads and re-validates all of its saved answers, which
+        takes seconds across a shelf of finished books.  The result depends
+        only on these files and on the loaded formats, so it is reused until
+        one of them changes.
+        """
+        entries = []
+        pending = [path]
+        while pending:
+            folder = pending.pop()
+            with os.scandir(folder) as scan:
+                for entry in scan:
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                    else:
+                        info = entry.stat(follow_symlinks=False)
+                        entries.append((entry.path, info.st_size, info.st_mtime_ns))
+        return tuple(sorted(entries))
+
     def snapshot(self, project: str | Path) -> ProjectSnapshot:
         path = self.resolve_project(project)
+        registry = self.registry
+        try:
+            signature = self._files_signature(path)
+        except OSError:
+            return self._snapshot(path)
+        with self._snapshot_lock:
+            book_lock = self._book_locks.setdefault(path.name, threading.Lock())
+        # One check per book at a time: a second caller (the book list while
+        # the start-up warm-up is checking that book) waits and reuses it.
+        with book_lock:
+            with self._snapshot_lock:
+                cached = self._snapshots.get(path.name)
+            if cached and cached[0] is registry and cached[1] == signature:
+                return cached[2]
+            result = self._snapshot(path)
+            with self._snapshot_lock:
+                self._snapshots[path.name] = (registry, signature, result)
+            return result
+
+    def _forget_snapshot(self, project: str | Path) -> None:
+        """Drop a book's remembered check whenever Studio changes that book."""
+        with self._snapshot_lock:
+            self._snapshots.pop(Path(project).name, None)
+
+    def warm_up(self) -> None:
+        """Check every book once in the background, so the first list is instant."""
+        def run():
+            try:
+                self.list_projects()
+            except Exception:   # a warm-up never matters for correctness
+                pass
+
+        threading.Thread(target=run, name="studio-warm-up", daemon=True).start()
+
+    def _snapshot(self, path: Path) -> ProjectSnapshot:
         try:
             meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
