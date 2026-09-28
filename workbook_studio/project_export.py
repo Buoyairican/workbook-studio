@@ -242,8 +242,29 @@ def studio_guide() -> str:
         "listed as missing, so new blocks are saved before the format is filled.",
         "- `book`: `format` (the format ID; it must be active), `topic`, `title`, `author`, "
         "`age` (free text such as \"grade 2 (ages 7-8)\"), `print_size` (`6x9` or `8.5x11`), "
-        "`pages` (even, 18-822). Studio has no subtitle field; the subtitle goes on the cover "
-        "and the Amazon listing.",
+        "`pages` (even, 18-822), and `promises` (see Book promises). Studio has no subtitle "
+        "field; the subtitle goes on the cover and the Amazon listing.",
+        "",
+        "## Book promises and content checks",
+        "",
+        "For Book Formats made after the content-quality update, each book can list what its "
+        "listing promises, one line each: `10 x Choice Question: one real CVC word and two "
+        "made-up words`, or with a phase: `8 x Classic: Read Passage [Read and review]: a short "
+        "story of 3 to 5 sentences`. The activity name is a block name in that format. Studio "
+        "reserves that many slots of the activity, spread through the book (or the phase), "
+        "tells the writer exactly which slots must deliver it, and shows a shortfall before "
+        "any writing when the format has too few slots. Every listing promise that needs "
+        "specific content (real vs silly words, stories, a word family) belongs here.",
+        "",
+        "Studio also checks every content batch, for any block, including new ones: no page "
+        "repeats an earlier page's items; rhyme pairs rhyme only with their own partner; a "
+        "choice question never contains its answer; a blank has exactly one answer word; "
+        "stories are real sentences; instructions only ask for what the block prints (no "
+        "\"Draw...\" on writing lines). Answers are written in order and Studio mixes them "
+        "itself, so matching columns, word banks, sorts and choices never print answers in "
+        "order, and the answer key keeps the true pairs. Plan blocks with this in mind: a "
+        "phase needs enough different activities and items to fill its pages without "
+        "repeating.",
         "",
         "## Ready-made blocks (one click: Blocks → Add starter blocks / Add classic blocks)",
         "",

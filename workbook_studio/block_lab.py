@@ -412,6 +412,21 @@ def build_block_ai_prompt(
         "punctuation. The book font cannot print emoji, arrows, or stars (no →, ★, "
         "❤): use an icon node for a symbol, and Studio refuses a block that prints one.",
         "",
+        "ANSWERS STUDIO CAN CHECK AND MIX",
+        "Studio reads a block's answers from its layout, checks them, and mixes them for print "
+        "itself (the writer lists answers in order). Build answers in one of these shapes "
+        "whenever the activity fits one:",
+        "- Matching: a match_columns component over two string arrays of the same length "
+        "(left, right); pair i is left[i] with right[i]. Pictures matched to their words: two "
+        "equal-length arrays (a picture-enum array and a word array) and a label containing "
+        "'Match'.",
+        "- Fill the blank from a bank: a word_bank over a string array, plus a repeat of "
+        "sentence_frame ($item) over the sentences; word i answers sentence i.",
+        "- Sorting: a word_bank of the words plus sort_columns over the group names.",
+        "- One right choice: a choice_list with an indexed_choice answer rule.",
+        "- Say in content_prompt what each field holds and what the child does, so the writer "
+        "never asks the block for something it cannot print (drawing needs a draw_box).",
+        "",
         f"PRINT SIZE TOKENS (ages {DEFAULT_AGE_BAND} on 6x9; see READER AGES for other bands)",
         "- font sizes: " + ", ".join(
             f"{name}={points}pt" for name, points in measurements["font_sizes_pt"].items()),

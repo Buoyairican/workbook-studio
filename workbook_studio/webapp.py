@@ -1033,6 +1033,22 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 raise HTTPException(status_code=404, detail="Job not found.")
             return dict(jobs[job_id])
 
+    @app.get("/api/projects/{project_id}/promises")
+    def promises_status(project_id: str):
+        return JSONResponse(service.promises_status(project_id),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/projects/{project_id}/promises")
+    async def save_promises(project_id: str, request: Request):
+        try:
+            body = json.loads(await _limited_body(request, 20_000))
+        except ValueError:
+            raise StudioError("invalid_promises", "Check the book promises.") from None
+        if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+            raise StudioError("invalid_promises", "Check the book promises.")
+        return JSONResponse(service.save_promises(project_id, body["text"]),
+                            headers={"Cache-Control": "no-store"})
+
     @app.get("/api/projects/{project_id}/title-pdf")
     def title_pdf_status(project_id: str):
         return JSONResponse(service.title_pdf_status(project_id),

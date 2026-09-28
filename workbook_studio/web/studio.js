@@ -136,11 +136,12 @@ function renderProject() {
   const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified, versioned copy is saved on this PC. A new build never replaces an older one.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
   $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions">${project.managed ? '<button class="button" id="fork-book" type="button">Fork with another category</button>' : ''}<button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
     <div class="summary-grid"><div class="summary-item"><span>Author</span><strong>${safe(project.author || '—')}</strong></div><div class="summary-item"><span>Generation</span><strong>${project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book'}</strong></div><div class="summary-item"><span>Stages done</span><strong>${completed} of ${stages.length}</strong></div><div class="summary-item"><span>Content batches</span><strong>${content?.completed || 0} of ${content?.total || 0}</strong></div></div>
-    ${titlePanel(project)}${pdf}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
+    ${titlePanel(project)}${promisesPanel(project)}${pdf}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
     <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>`;
   $('#refresh-project').addEventListener('click', () => openProject(project.id));
   $('#title-pdf-file')?.addEventListener('change', (event) => uploadTitlePdf(event.target.files?.[0]));
   $('#fork-book')?.addEventListener('click', showForkForm);
+  $('#promises-save')?.addEventListener('click', savePromises);
   $('#open-output-folder')?.addEventListener('click', async () => {
     try { await api(`/api/projects/${encodeURIComponent(project.id)}/open-folder`, {method:'POST'}); toast('Output folder opened.'); }
     catch (error) { toast(error.message); }
@@ -151,6 +152,30 @@ function renderProject() {
   document.querySelectorAll('.stage-head[data-stage]').forEach((button) => button.addEventListener('click', () => toggleStage(button.dataset.stage)));
   if (state.openStage) hydrateStage(state.openStage);
   renderSidebar();
+}
+
+function promisesPanel(project) {
+  const status = state.promises;
+  if (!project.managed || !status?.supported) return '';
+  const rows = (status.report || []).map((item) => {
+    const label = `${item.count} × ${safe(item.text.split(':')[0].replace(/^\s*\d+\s*[x×*]?\s*/i, ''))}`;
+    if (item.reserved === null) return `<li>${label} · pages are reserved once the page plan is saved</li>`;
+    if (item.reserved >= item.count) return `<li class="promise-ok">✓ ${label} · ${item.reserved} slots reserved (pages ${safe(item.pages.join(', '))})</li>`;
+    return `<li class="promise-short">⚠ ${label} · only ${item.reserved} of ${item.count}: the page plan has only ${item.reserved} ${item.reserved === 1 ? 'slot' : 'slots'} for this activity${item.phase ? ` in ${safe(item.phase)}` : ''}. Lower the number, or add this activity to more of the Book Format.</li>`;
+  }).join('');
+  const example = `10 x ${status.activities?.[0] || 'Choice Question'}: what each one must be`;
+  return `<section class="promises-card card"><span class="eyebrow">BOOK PROMISES</span><h3>What does this book promise?</h3><p>List what the book's listing promises, one per line: <code>${safe(example)}</code>. Add a phase in brackets to keep it there: <code>8 x ${safe(status.activities?.[1] || 'Classic: Read Passage')} [${safe(status.phases?.[status.phases.length - 1] || 'Review')}]: what each one must be</code>. Studio reserves those pages and tells ChatGPT exactly which items must deliver each promise.</p><label class="field field-wide">Promises<textarea id="promises-text" rows="4" placeholder="${safe(example)}">${safe(status.text || '')}</textarea><small>Activities in this format: ${safe((status.activities || []).join(', '))}. Phases: ${safe((status.phases || []).join(', '))}.</small></label><div class="button-row"><button class="button" id="promises-save" type="button">Save promises</button></div>${rows ? `<ul class="promise-list">${rows}</ul>` : ''}</section>`;
+}
+async function savePromises() {
+  const project = state.current; if (!project) return;
+  try {
+    state.promises = await api(`/api/projects/${encodeURIComponent(project.id)}/promises`, {method:'POST', body:JSON.stringify({text:$('#promises-text').value})});
+    renderProject(); toast('Promises saved. The next content prompts include them.');
+  } catch (error) {
+    state.lastAction = '#promises-save';
+    state.inlineError = {selector:'#promises-save', message:error.message, kind:'error'};
+    placeInlineMessage();
+  }
 }
 
 const TRIM_LABELS = {'6x9':'6 × 9 inches', '8.5x11':'8.5 × 11 inches'};
@@ -688,6 +713,8 @@ async function openProject(id) {
     await fetchRepair(id);
     try { state.titlePdf = await api(`/api/projects/${encodeURIComponent(id)}/title-pdf`); }
     catch { state.titlePdf = null; }
+    try { state.promises = await api(`/api/projects/${encodeURIComponent(id)}/promises`); }
+    catch { state.promises = null; }
     if (state.repair) state.openStage = 'build';
     renderProject();
     if (state.current.generation_mode === 'api') await loadKeyStatus();
@@ -1536,7 +1563,7 @@ function buildFormatV2Payload(draft) {
     schema_version:2, description:draft.description, supported_trims:[...draft.trims], assets,
     icons:draft.icons.map(ref), pictures:(draft.pictures || []).map(ref),
     fonts:{body:ref(draft.fonts.body),heading:ref(draft.fonts.heading)},
-    title_page:title, page_model:{kind:'vertical-units',units:15,slot_padding_pt:Number(draft.page.slot_padding_pt),max_slots:5,layout_revision:2,age_band:draft.page.age_band || '7-9',block_fit:'fill-3'},
+    title_page:title, page_model:{kind:'vertical-units',units:15,slot_padding_pt:Number(draft.page.slot_padding_pt),max_slots:5,layout_revision:2,age_band:draft.page.age_band || '7-9',block_fit:'fill-4'},
     blocks, progression:{mode:draft.progression.mode,allocation:'largest-remainder',phases:formatProgressionPhases(draft)},
     theme:{...draft.theme}
   }};
@@ -2227,6 +2254,7 @@ $('#book-form').addEventListener('submit', async (event) => {
   event.preventDefault(); const form = event.currentTarget;
   if (!form.reportValidity()) return;
   const values = Object.fromEntries(new FormData(form));
+  const promisesText = String(values.promises_text || '').trim(); delete values.promises_text;
   values.pages = Number(values.pages); values.year = Number(values.year);
   [values.category_id, values.category_version] = values.category_id.split('@');
   [values.style_id, values.style_version] = values.style_id.split('@');
@@ -2240,11 +2268,16 @@ $('#book-form').addEventListener('submit', async (event) => {
   const submit = form.querySelector('[type="submit"]'); submit.disabled = true;
   try {
     const project = await api('/api/projects', {method:'POST', body:JSON.stringify(values)});
+    let promisesProblem = '';
+    if (promisesText) {
+      try { await api(`/api/projects/${encodeURIComponent(project.id)}/promises`, {method:'POST', body:JSON.stringify({text:promisesText})}); }
+      catch (error) { promisesProblem = error.message; }
+    }
     $('#new-dialog').close(); form.reset(); form.elements.namedItem('year').value = new Date().getFullYear();
     renderCategoryFields();
     $('#generation-help').textContent = 'No API key is needed for copy & paste.';
     await refreshProjects(project.id); await openProject(project.id);
-    toast(project.generation_mode === 'api' ? 'Workbook created. Set up your API key to start, or use the manual prompts.' : 'Workbook created. Start with a prompt when you are ready.');
+    toast(promisesProblem ? `Workbook created, but its promises were not saved: ${promisesProblem.split('\n')[0]} Fix them on the book page.` : project.generation_mode === 'api' ? 'Workbook created. Set up your API key to start, or use the manual prompts.' : 'Workbook created. Start with a prompt when you are ready.');
   } catch (error) { const box = $('#form-error'); box.textContent = error.message; box.classList.remove('hidden'); }
   finally { submit.disabled = false; }
 });
