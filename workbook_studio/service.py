@@ -182,10 +182,77 @@ class WorkbookService:
         self._forget_snapshot(project)
         category = self._category_for_project(project)
         if category.runtime is not None:
-            return category.runtime.build_pdf(self, project, progress=progress)
+            result = category.runtime.build_pdf(self, project, progress=progress)
+            output = getattr(result, "output_dir", None)
+            if isinstance(output, Path) and output.parent.name == "builds":
+                self._replace_older_builds(output)
+            return result
         stages = ManagedStages(self, project)
         with project_lock(stages):
             return build_pdf(stages, progress=progress)
+
+    @staticmethod
+    def _replace_older_builds(output_dir: Path) -> None:
+        """A new PDF that passed every check replaces the ones made before it.
+
+        A folder Windows keeps open (a PDF viewer showing the old book) cannot
+        be moved; it simply stays and is removed after a later build.
+        """
+        import shutil
+
+        folder = output_dir.parent
+        for old in folder.iterdir():
+            if old == output_dir or old.is_symlink() or not old.is_dir():
+                continue
+            if old.name.startswith("build-"):
+                retired = folder / f".retired-{uuid.uuid4().hex}"
+                try:
+                    old.rename(retired)
+                except OSError:
+                    continue
+            elif old.name.startswith(".retired-"):
+                retired = old
+            else:
+                continue
+            shutil.rmtree(retired, ignore_errors=True)
+
+    # --- changing saved pages (batch_editor) ----------------------------------------------
+
+    def page_overview(self, project: str | Path, query: str = "") -> dict:
+        """The book's batches and the pages matching a search, if its pages can be edited."""
+        from .batch_editor import overview
+
+        try:
+            return overview(self, project, query)
+        except StudioError as exc:
+            if exc.code in ("editing_not_supported", "invalid_plan", "read_only_project"):
+                return {"supported": False, "message": exc.message}
+            raise
+
+    def open_page_batch(self, project: str | Path, batch_number: int) -> dict:
+        from .batch_editor import open_batch
+
+        return open_batch(self, project, batch_number)
+
+    def save_page_batch(self, project: str | Path, batch_number: int, text: str,
+                        expected_sha256: str) -> dict:
+        from .batch_editor import save_batch
+
+        self._forget_snapshot(project)
+        return save_batch(self, project, batch_number, text, expected_sha256)
+
+    def undo_page_batch(self, project: str | Path, batch_number: int,
+                        expected_sha256: str) -> dict:
+        from .batch_editor import undo_batch
+
+        self._forget_snapshot(project)
+        return undo_batch(self, project, batch_number, expected_sha256)
+
+    def page_batch_prompt(self, project: str | Path, batch_number: int, request: str,
+                          draft: str | None = None) -> str:
+        from .batch_editor import rewrite_prompt
+
+        return rewrite_prompt(self, project, batch_number, request, draft)
 
     def promises_status(self, project: str | Path) -> dict:
         """The book's promises and the pages reserved for them, if its format has them."""
@@ -686,6 +753,26 @@ class WorkbookService:
 
         threading.Thread(target=run, name="studio-warm-up", daemon=True).start()
 
+    @staticmethod
+    def _after_edits(path: Path, snapshot: ProjectSnapshot) -> ProjectSnapshot:
+        """After pages are changed, the old PDF no longer matches: say so plainly.
+
+        The book's own check reports that as a PDF that "failed verification",
+        which is true but alarming when the person just edited a page.
+        """
+        from dataclasses import replace
+
+        from .batch_editor import edited_after_last_pdf
+
+        build = snapshot.stages[-1] if snapshot.stages else None
+        if (build is None or build.stage != Stage.BUILD or build.state != StageState.ERROR
+                or snapshot.latest_pdf is not None or not edited_after_last_pdf(path)):
+            return snapshot
+        ready = replace(build, state=StageState.READY,
+                        message="You changed pages after the last PDF. Make a new PDF to "
+                                "include your changes.")
+        return replace(snapshot, stages=(*snapshot.stages[:-1], ready))
+
     def _snapshot(self, path: Path) -> ProjectSnapshot:
         try:
             meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
@@ -706,7 +793,7 @@ class WorkbookService:
         if managed:
             category = self._category_for_project(path)
             if category.runtime is not None:
-                return category.runtime.snapshot(self, path, meta)
+                return self._after_edits(path, category.runtime.snapshot(self, path, meta))
         generation_mode = None
         if managed:
             try:

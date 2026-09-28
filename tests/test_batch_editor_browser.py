@@ -1,0 +1,80 @@
+"""Edit pages on the book page: search, change, check, and a new PDF that replaces the old."""
+from __future__ import annotations
+
+import json
+
+from playwright.sync_api import sync_playwright
+
+from test_book_title_pdf import title_pdf
+from test_workbook_webapp import running_app
+
+import fill4_book as book_kit
+
+
+def _field(pi: int, si: int, *path) -> str:
+    return f"[data-edit-path='{json.dumps(['pages', pi, 'slots', si, 'content', *path], separators=(',', ':'))}']"
+
+
+def test_search_edit_and_a_new_pdf_that_replaces_the_old(tmp_path, monkeypatch):
+    root = tmp_path / "books"
+    service, book = book_kit.written_book(root, monkeypatch)
+    service.save_title_pdf(book.project_id, title_pdf("6x9"))
+    service.build_pdf(book.project_id)
+    builds = book.path / "out" / "builds"
+    old_build = [item.name for item in builds.iterdir()]
+
+    view = service.open_page_batch(book.project_id, 2)
+    pi, si, rhyme = next((pi, si, slot) for pi, page in enumerate(view["batch"]["pages"])
+                         for si, slot in enumerate(page["slots"])
+                         if slot["block"]["id"] == "rhyme-match")
+    word = rhyme["content"]["left"][0]
+    printed = view["pages"][pi]["printed"]
+
+    with running_app(root) as base, sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(f"{base}/?project={book.project_id}", wait_until="networkidle")
+            page.locator("#edit-pages").wait_for()
+            assert "Batch 3" in page.locator(".edit-batches").inner_text()
+
+            page.locator("#page-search").fill(word)
+            hit = page.locator(".page-hit", has_text=f"PDF page {printed}").first
+            hit.wait_for()
+            assert word in hit.locator("mark").inner_text().lower()
+            hit.click()
+            page.locator("#page-editor").wait_for()
+            assert f"PDF page {printed}" in page.locator(f"#edit-page-{view['pages'][pi]['page']}").inner_text()
+            assert page.locator("#page-editor select[data-choice-of]").count() > 0
+            left = page.locator(_field(pi, si, "left", 0))
+            assert left.input_value() == word
+
+            # A change that breaks the rhyme is refused and names the PDF page.
+            right = page.locator(_field(pi, si, "right", 0))
+            right.fill("sock")
+            page.locator("#edit-save").click()
+            page.locator("#edit-error:not(.hidden)").wait_for()
+            assert f"PDF page {printed}" in page.locator("#edit-error").inner_text()
+
+            # ChatGPT's answer lands in the form for checking before it is saved.
+            answer = json.loads(json.dumps(view["batch"]))
+            answer["pages"][pi]["slots"][si]["content"]["left"][0] = "bat"
+            answer["pages"][pi]["slots"][si]["content"]["right"][0] = "rat"
+            page.locator(".edit-ai summary").click()
+            page.locator("#edit-answer").fill("```json\n" + json.dumps(answer) + "\n```")
+            page.locator("#edit-use-answer").click()
+            assert page.locator(_field(pi, si, "left", 0)).input_value() == "bat"
+            assert page.locator(".edit-field.edit-changed").count() == 2
+
+            page.locator("#edit-save-build").click()
+            page.locator(".edit-card .notice-info").wait_for()
+            page.locator(".download-card").wait_for(timeout=180_000)
+            assert "changed" in page.locator(".edit-card .notice-info").inner_text()
+        finally:
+            browser.close()
+
+    remaining = [item.name for item in builds.iterdir()]
+    assert len(remaining) == 1 and remaining != old_build
+    assert "bat - rat" in (builds / remaining[0] / "answers.md").read_text(encoding="utf-8")
+    assert service.snapshot(book.project_id).latest_pdf is not None

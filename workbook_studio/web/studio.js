@@ -133,15 +133,16 @@ function renderProject() {
   const stages = project.stages;
   const content = stages.find((stage) => stage.stage === 'content');
   const completed = stages.filter((stage) => stage.state === 'complete').length;
-  const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified, versioned copy is saved on this PC. A new build never replaces an older one.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
+  const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified copy is saved on this PC. When you make a new PDF, it replaces this one once it passes every print check.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
   $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions">${project.managed ? '<button class="button" id="fork-book" type="button">Fork with another category</button>' : ''}<button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
     <div class="summary-grid"><div class="summary-item"><span>Author</span><strong>${safe(project.author || '—')}</strong></div><div class="summary-item"><span>Generation</span><strong>${project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book'}</strong></div><div class="summary-item"><span>Stages done</span><strong>${completed} of ${stages.length}</strong></div><div class="summary-item"><span>Content batches</span><strong>${content?.completed || 0} of ${content?.total || 0}</strong></div></div>
-    ${titlePanel(project)}${promisesPanel(project)}${pdf}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
+    ${titlePanel(project)}${promisesPanel(project)}${pdf}${editPanel(project)}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
     <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>`;
   $('#refresh-project').addEventListener('click', () => openProject(project.id));
   $('#title-pdf-file')?.addEventListener('change', (event) => uploadTitlePdf(event.target.files?.[0]));
   $('#fork-book')?.addEventListener('click', showForkForm);
   $('#promises-save')?.addEventListener('click', savePromises);
+  bindEditPanel();
   $('#open-output-folder')?.addEventListener('click', async () => {
     try { await api(`/api/projects/${encodeURIComponent(project.id)}/open-folder`, {method:'POST'}); toast('Output folder opened.'); }
     catch (error) { toast(error.message); }
@@ -229,13 +230,13 @@ function answerBody(stage) {
     <div class="instruction"><strong>Manual copy-and-paste option</strong>1. Copy the prompt and give it to ChatGPT in your browser.<br>2. Ask for JSON only. Copy the full JSON answer back here.<br>3. Studio checks it and saves it. If anything needs fixing, you will see exactly what to change.</div>
     ${batchTabs}<label class="editor-label" for="prompt-${stage.stage}">Prompt to give ChatGPT</label><textarea class="prompt-box" id="prompt-${stage.stage}" readonly placeholder="Loading your prompt…"></textarea>
     <div class="button-row"><button class="button button-small" data-copy="${stage.stage}" type="button">Copy prompt</button><button class="button button-small" data-save-prompt="${stage.stage}" type="button">Save prompt</button><a class="button button-small button-link" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT ↗</a></div>
-    ${canAnswer ? `<label class="editor-label" for="answer-${stage.stage}">Paste ChatGPT’s JSON answer</label><textarea class="answer-box" id="answer-${stage.stage}" spellcheck="false" placeholder="Paste the JSON answer here (a single JSON code block is fine)…"></textarea><div class="button-row"><button class="button button-primary button-small" data-save="${stage.stage}" type="button" ${generationRunning ? 'disabled' : ''}>Check & save answer</button><label class="button button-small" for="file-${stage.stage}">Load a JSON file</label><input id="file-${stage.stage}" data-file="${stage.stage}" type="file" accept=".json,.txt,application/json" class="hidden"></div>${generationRunning ? '<p class="muted">Saving manual answers is paused while automatic generation is running.</p>' : ''}` : `<p class="muted">${selectedDone ? `Batch ${state.batch} is saved and protected from accidental changes.` : 'This answer has been accepted and is protected from accidental changes.'}</p>`}
+    ${canAnswer ? `<label class="editor-label" for="answer-${stage.stage}">Paste ChatGPT’s JSON answer</label><textarea class="answer-box" id="answer-${stage.stage}" spellcheck="false" placeholder="Paste the JSON answer here (a single JSON code block is fine)…"></textarea><div class="button-row"><button class="button button-primary button-small" data-save="${stage.stage}" type="button" ${generationRunning ? 'disabled' : ''}>Check & save answer</button><label class="button button-small" for="file-${stage.stage}">Load a JSON file</label><input id="file-${stage.stage}" data-file="${stage.stage}" type="file" accept=".json,.txt,application/json" class="hidden"></div>${generationRunning ? '<p class="muted">Saving manual answers is paused while automatic generation is running.</p>' : ''}` : `<p class="muted">${selectedDone ? `Batch ${state.batch} is saved.${pageEdit.overview?.supported ? ' To change its pages, use Edit pages near the top of this page.' : ''}` : 'This answer has been accepted and is protected from accidental changes.'}</p>`}
     <div class="notice notice-error hidden" id="error-${stage.stage}" role="alert"></div>`;
 }
 
 function buildBody(stage) {
   const running = !!state.job || (!!state.generationJob && state.generationJob.projectId === state.current.id);
-  return `<div class="instruction"><strong>Final quality check</strong>Studio rechecks all JSON, fits the layout, exports a PDF, and checks the page count, trim, fonts, and print margins. It keeps previous PDFs safe.</div>
+  return `<div class="instruction"><strong>Final quality check</strong>Studio rechecks all JSON, fits the layout, exports a PDF, and checks the page count, trim, fonts, and print margins. Your current PDF stays until the new one passes every check, then the new one replaces it.</div>
     ${repairBody(running)}
     ${state.titlePdf?.required && !state.titlePdf.uploaded ? '<div class="notice notice-info">Upload the title page PDF first: use the Title page card at the top of this page.</div>' : ''}
     <button class="button button-primary" id="${state.repair ? 'retry-pdf' : 'start-build'}" type="button" ${running || stage.state === 'locked' ? 'disabled' : ''}>${running ? 'Building…' : state.repair ? 'Try PDF again' : projectPdfLabel()}</button>
@@ -692,6 +693,7 @@ async function openProject(id) {
   try {
     state.libraryOpen = false;
     state.current = await api(`/api/projects/${encodeURIComponent(id)}`);
+    resetPageEdit();
     state.openStage = null;
     state.generationNotice = '';
     state.generationProgress = null;

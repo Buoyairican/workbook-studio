@@ -125,3 +125,27 @@ def batch(entries: list[dict], counter: dict | None = None) -> dict:
                           "content": content(block_id, counter[block_id])})
         pages.append({"page": entry["page"], "slots": slots})
     return {"schema_version": 2, "pages": pages}
+
+
+def written_book(root: Path, monkeypatch, pages: int = 18):
+    """A fill-4 book with its plan, introduction and every batch written."""
+    import json
+
+    from workbook_studio import Stage
+
+    service, category = install(root, monkeypatch)
+    book = new_book(service, category, pages)
+    service.accept_response(book.project_id, Stage.PLAN, json.dumps({
+        "schema_version": 2, "sections": [
+            {"title": "Short A Words", "pages": pages // 3},
+            {"title": "Short I Words", "pages": pages // 3},
+            {"title": "Short O Words", "pages": pages - 2 * (pages // 3)}]}))
+    service.accept_response(book.project_id, Stage.INTRO,
+                            json.dumps({"heading": "Hello", "paragraphs": ["Have fun."]}))
+    plan = json.loads((book.path / "plan.json").read_text(encoding="utf-8"))
+    counter: dict = {}
+    for number, start in enumerate(range(0, pages, 8), 1):
+        service.accept_response(book.project_id, Stage.CONTENT,
+                                json.dumps(batch(plan["pages"][start:start + 8], counter)),
+                                batch_number=number)
+    return service, book
