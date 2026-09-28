@@ -315,6 +315,7 @@ function fillBookForm(item) {
   if (pages) set('pages', Math.min(822, Math.max(18, pages % 2 ? pages + 1 : pages)));
   const year = Math.round(Number(item.year));
   if (year >= 1900 && year <= 2100) set('year', year);
+  if (item.promises) set('promises_text', Array.isArray(item.promises) ? item.promises.join('\n') : item.promises);
   for (const [name, value] of Object.entries(item.details || {})) {
     const field = form.querySelector(`[data-detail-field="${CSS.escape(name)}"]`);
     if (field) field.value = value;

@@ -40,6 +40,7 @@
         <label class="field">Publication year<input name="year" type="number" min="1900" max="2100" required></label>
         <label class="field">Generation method<select name="generation_mode" id="generation-mode"><option value="manual">Copy & paste with ChatGPT</option><option value="api">Automatic via Anthropic API</option></select><small id="generation-help">No API key is needed for copy & paste.</small></label>
         <div id="category-extra-fields" class="form-grid field-wide"></div>
+        <label class="field field-wide">Book promises <span class="required">Optional · Book Formats made after this update</span><textarea name="promises_text" rows="3" placeholder="10 x Choice Question: one real CVC word and two made-up words"></textarea><small>One per line: how many, the activity, then what each one must be. Studio reserves those pages. You can change them later on the book page.</small></label>
       </div>
       <div id="form-error" class="notice notice-error hidden" role="alert"></div>
       <div class="modal-actions"><button id="cancel-dialog" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Create workbook →</button></div>

@@ -13,6 +13,19 @@ The installer also puts a **Workbook Studio** icon on your desktop; double-click
 it to open Studio. If the icon is missing (or you installed before it existed),
 double-click [Create Desktop Icon.cmd](Create%20Desktop%20Icon.cmd) once.
 
+### Content checks and book promises
+
+Book Formats made or re-saved after this update (block fit "fill-4") check every
+content batch before saving it: no page may repeat an earlier page's items, rhyme
+pairs must rhyme only with their own partner, a choice question may not contain its
+answer, stories must be real sentences, and instructions may only ask for what the
+activity prints. ChatGPT writes answers in order and Studio mixes them for print, so
+columns, word banks, sorts and choices never show answers in order, and the answer
+key keeps the true pairs. Each book can also list its **promises** (for example
+`10 x Choice Question: one real CVC word and two made-up words`); Studio reserves
+those pages and tells ChatGPT exactly which items must deliver them. All of this is
+read from each block itself, so blocks made in Block Lab get it too.
+
 ### Plan a niche's Book Format with a Claude Project
 
 Double-click [Export for Claude Project.cmd](Export%20for%20Claude%20Project.cmd).

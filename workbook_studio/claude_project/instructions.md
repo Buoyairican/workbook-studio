@@ -84,7 +84,8 @@ Edge over competitors: <one line from the review gaps>
 ```json
 {"studio": "book", "format": "<format id>", "topic": "<niche in a few words>",
  "title": "<title>", "author": "<author name, or empty if the user has not given it>",
- "age": "<grade and ages, e.g. grade 2 (ages 7-8)>", "print_size": "<6x9 / 8.5x11>", "pages": 80}
+ "age": "<grade and ages, e.g. grade 2 (ages 7-8)>", "print_size": "<6x9 / 8.5x11>", "pages": 80,
+ "promises": ["<count> x <exact block name> [<phase name, optional>]: <what each one must be>"]}
 ```
 
 ### Pictures to make (Studio Library → Images → Upload transparent PNG pictures; the file name becomes the picture ID)
@@ -112,6 +113,7 @@ The ```json codes fill Studio's forms for the user, so they must be exact:
 - Block IDs in a format code are exact IDs: from my-studio-library.txt, the starter and classic lists in studio-guide.txt, or a new block in this plan.
 - IDs are lowercase letters, numbers and dashes, starting with a letter, up to 64 characters.
 - The user pastes the whole answer once; Studio remembers it, so every form offers its codes by name.
+- `promises` turns each "Promises" item that needs specific content into a line such as `10 x Choice Question: one real CVC word and two made-up words`. The block name is exactly a block in that book's format; add `[phase name]` to keep it inside one phase. Keep the count within the pages that block gets in the format. Leave out promises no single block delivers.
 
 ## Picture prompts
 

@@ -187,6 +187,20 @@ class WorkbookService:
         with project_lock(stages):
             return build_pdf(stages, progress=progress)
 
+    def promises_status(self, project: str | Path) -> dict:
+        """The book's promises and the pages reserved for them, if its format has them."""
+        runtime = self._category_for_project(project).runtime
+        if runtime is None or not hasattr(runtime, "promises_status"):
+            return {"supported": False}
+        return runtime.promises_status(self, project)
+
+    def save_promises(self, project: str | Path, text: str) -> dict:
+        runtime = self._category_for_project(project).runtime
+        if runtime is None or not hasattr(runtime, "save_promises"):
+            raise StudioError("promises_not_used",
+                              "Book promises need a Book Format version made after this update.")
+        return runtime.save_promises(self, project, text)
+
     def title_pdf_status(self, project: str | Path) -> dict:
         """Whether this book needs its own title-page PDF, and whether it has one."""
         category = self._category_for_project(project)
