@@ -77,6 +77,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     job_lock = threading.Lock()
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        service.warm_up()      # check every book now, before the first click
         try:
             yield
         finally:

@@ -2252,11 +2252,13 @@ $('#book-form').addEventListener('submit', async (event) => {
 (async () => {
   try {
     const session = await api('/api/session'); state.token = session.token;
-    await loadDefinitions();
-    await refreshProjects();
     const requested = new URLSearchParams(location.search).get('project');
     history.replaceState({view:'home'}, '');
-    if (requested) await openProject(requested); else welcome();
+    // Show Studio at once; the books and formats arrive together.
+    if (!requested) welcome();
+    $('#project-list').innerHTML = '<p class="muted project-loading">Loading your books…</p>';
+    await Promise.all([loadDefinitions(), refreshProjects()]);
+    if (requested) await openProject(requested);
     refreshActivity(true);
   } catch (error) { $('#main').innerHTML = `<div class="notice notice-error">${safe(error.message)}</div>`; }
 })();
