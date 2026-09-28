@@ -1033,6 +1033,58 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 raise HTTPException(status_code=404, detail="Job not found.")
             return dict(jobs[job_id])
 
+    # --- changing saved pages ---------------------------------------------------------------
+
+    def _page_body(raw: bytes, *fields: str) -> dict:
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or any(not isinstance(body.get(name), str) for name in fields):
+            raise StudioError("invalid_edit_request", "Studio could not read that change. "
+                              "Reload the page and try again.")
+        return body
+
+    def _refuse_while_busy(project_id: str) -> None:
+        if any(job["project_id"] == project_id and job["state"] in ("queued", "running")
+               for job in jobs.values()):
+            raise StudioError("book_busy", "This book is building or writing right now. Wait "
+                              "for it to finish, then change its pages.")
+
+    @app.get("/api/projects/{project_id}/pages")
+    def page_overview(project_id: str, q: str = ""):
+        return JSONResponse(service.page_overview(project_id, q),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/projects/{project_id}/pages/batches/{batch_number}")
+    def open_page_batch(project_id: str, batch_number: int):
+        return JSONResponse(service.open_page_batch(project_id, batch_number),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/projects/{project_id}/pages/batches/{batch_number}")
+    async def save_page_batch(project_id: str, batch_number: int, request: Request):
+        body = _page_body(await _limited_body(request, 16_000_000), "text", "expected_sha256")
+        with job_lock:
+            _refuse_while_busy(project_id)
+            result = service.save_page_batch(project_id, batch_number, body["text"],
+                                             body["expected_sha256"])
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/projects/{project_id}/pages/batches/{batch_number}/undo")
+    async def undo_page_batch(project_id: str, batch_number: int, request: Request):
+        body = _page_body(await _limited_body(request, 4096), "expected_sha256")
+        with job_lock:
+            _refuse_while_busy(project_id)
+            result = service.undo_page_batch(project_id, batch_number, body["expected_sha256"])
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/projects/{project_id}/pages/batches/{batch_number}/prompt")
+    async def page_batch_prompt(project_id: str, batch_number: int, request: Request):
+        body = _page_body(await _limited_body(request, 16_000_000), "request")
+        draft = body.get("text") if isinstance(body.get("text"), str) else None
+        return {"prompt": service.page_batch_prompt(project_id, batch_number,
+                                                    body["request"], draft)}
+
     @app.get("/api/projects/{project_id}/promises")
     def promises_status(project_id: str):
         return JSONResponse(service.promises_status(project_id),

@@ -266,6 +266,16 @@ def studio_guide() -> str:
         "phase needs enough different activities and items to fill its pages without "
         "repeating.",
         "",
+        "## Changing a finished book",
+        "",
+        "Books made with a Book Format have an Edit pages card on the book page. The user "
+        "searches for words or a PDF page number, opens the batch that holds it, edits the "
+        "words in a form, or copies a prompt that asks ChatGPT to change only what they "
+        "describe. Studio checks the change like any answer, keeps the old version (Undo last "
+        "saved change puts it back), and Save and make new PDF builds a PDF that replaces the "
+        "old one. Pages, activities and page numbers cannot change there; a different page "
+        "layout needs a new Book Format version and a fork.",
+        "",
         "## Ready-made blocks (one click: Blocks → Add starter blocks / Add classic blocks)",
         "",
         "These can be added to any library. my-studio-library.txt shows which ones the user "

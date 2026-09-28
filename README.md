@@ -26,6 +26,19 @@ key keeps the true pairs. Each book can also list its **promises** (for example
 those pages and tells ChatGPT exactly which items must deliver them. All of this is
 read from each block itself, so blocks made in Block Lab get it too.
 
+### Edit a finished book's pages
+
+Every book made with a Book Format has an **Edit pages** card on its page once
+any batch is written. Search for words or a PDF page number, click a result, and
+the batch that holds it opens as a form: change the words (pictures and other
+fixed choices are drop-downs, and a pick-one question's answer is chosen from its
+choices). Or describe the change, copy the prompt for ChatGPT, and put its answer
+in the form to check before saving. Saving runs the same checks as a pasted
+answer and keeps the old version in `content/history`; **Undo last saved change**
+puts it back. **Save and make new PDF** builds a new PDF, which replaces the old
+one only after it passes every print check. On "fill-4" formats the form shows
+answers in order and Studio mixes the changed items again for print.
+
 ### Plan a niche's Book Format with a Claude Project
 
 Double-click [Export for Claude Project.cmd](Export%20for%20Claude%20Project.cmd).
