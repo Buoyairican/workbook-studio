@@ -74,3 +74,38 @@ def test_blocks_that_allow_mixing_are_still_mixed():
     runtime = _Runtime(BLOCK, equal=False)
     guard(runtime)
     assert runtime.profiles[BLOCK["id"]].arrangement["type"] == "pairs"
+
+
+# --- the activity check behind the book page's warning ------------------------------------
+
+def test_a_real_format_reports_no_problems(tmp_path, monkeypatch):
+    import fill4_book as book_kit
+
+    service, category = book_kit.install(tmp_path / "books", monkeypatch)
+    book = book_kit.new_book(service, category)
+    assert service.activity_problems(book.project_id) == []
+
+
+def test_an_activity_that_cannot_print_is_reported_before_writing():
+    from workbook_studio.activity_check import report
+
+    runtime = _Runtime(BLOCK, equal=False)
+    runtime.blocks.render = lambda block_id, content: (_ for _ in ()).throw(
+        StudioError("render_failed", "The picture 'bag' is missing."))
+    runtime.blocks.answer = lambda block_id, content: ""
+    problems = report(runtime)
+    assert problems == [{"block": BLOCK["id"], "label": "Picture Word Match",
+                         "problem": "The picture 'bag' is missing."}]
+
+
+def test_an_instruction_in_the_blocks_own_example_is_learned():
+    from workbook_studio.activity_check import prepare
+    from workbook_studio.content_quality import check_slot
+
+    manifest = {**BLOCK, "fixtures": {"normal": {**SAMPLE, "instruction": "Colour each picture."}}}
+    runtime = _Runtime(manifest, equal=False)
+    runtime.blocks.render = runtime.blocks.answer = lambda block_id, content: ""
+    prepare(runtime)
+    assert "pictures" in runtime.profiles[BLOCK["id"]].can
+    assert not any("cannot do" in problem for problem in check_slot(
+        runtime.profiles[BLOCK["id"]], {**SAMPLE, "instruction": "Colour each picture."}))

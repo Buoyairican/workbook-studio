@@ -64,3 +64,4 @@
 .edit-ai{margin:14px 0 0;border:1px dashed #cbd6cb;border-radius:10px;padding:10px 14px;background:#fff}.edit-ai summary{cursor:pointer;font-weight:700;font-size:13px;color:var(--green-dark)}.edit-ai .field{margin-top:12px}.edit-ai .button-row{margin-top:10px}
 .edit-actions{margin-top:16px}#edit-error{margin-top:12px;white-space:pre-line}
 @media (max-width:640px){.edit-card{padding:18px 16px}.page-hit{grid-template-columns:1fr}.page-hit em{white-space:normal}.edit-field,.edit-field.edit-number{flex-basis:100%}}
+.activity-check-card{margin:0 0 22px;padding:22px 24px;border-color:#e9b8b2;background:#fffafa}.activity-check-card h3{margin:4px 0 6px;color:#8f2d25}.activity-check-card p{font-size:13px;color:var(--muted);line-height:1.55}

@@ -136,12 +136,16 @@ function renderProject() {
   const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified copy is saved on this PC. When you make a new PDF, it replaces this one once it passes every print check.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
   $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions">${project.managed ? '<button class="button" id="fork-book" type="button">Fork with another category</button>' : ''}<button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
     <div class="summary-grid"><div class="summary-item"><span>Author</span><strong>${safe(project.author || '—')}</strong></div><div class="summary-item"><span>Generation</span><strong>${project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book'}</strong></div><div class="summary-item"><span>Stages done</span><strong>${completed} of ${stages.length}</strong></div><div class="summary-item"><span>Content batches</span><strong>${content?.completed || 0} of ${content?.total || 0}</strong></div></div>
-    ${titlePanel(project)}${promisesPanel(project)}${pdf}${editPanel(project)}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
+    ${activityCheckPanel(project)}${titlePanel(project)}${promisesPanel(project)}${pdf}${editPanel(project)}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
     <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>`;
   $('#refresh-project').addEventListener('click', () => openProject(project.id));
   $('#title-pdf-file')?.addEventListener('change', (event) => uploadTitlePdf(event.target.files?.[0]));
   $('#fork-book')?.addEventListener('click', showForkForm);
   $('#promises-save')?.addEventListener('click', savePromises);
+  $('#copy-activity-check')?.addEventListener('click', async (event) => {
+    try { await navigator.clipboard.writeText(event.currentTarget.dataset.message); toast('Copied. Paste it into Claude.'); }
+    catch { toast('Could not copy. Select the list and copy it by hand.'); }
+  });
   bindEditPanel();
   $('#open-output-folder')?.addEventListener('click', async () => {
     try { await api(`/api/projects/${encodeURIComponent(project.id)}/open-folder`, {method:'POST'}); toast('Output folder opened.'); }
@@ -155,6 +159,12 @@ function renderProject() {
   renderSidebar();
 }
 
+function activityCheckPanel(project) {
+  const problems = state.activityCheck || [];
+  if (!project.managed || !problems.length) return '';
+  const message = `These activities in my Workbook Studio Book Format fail Studio's activity check. Please fix each block so its examples pass, and give me the updated block codes:\n${problems.map((item) => `- ${item.label} (${item.block}): ${item.problem}`).join('\n')}`;
+  return `<section class="activity-check-card card" role="alert"><span class="eyebrow">ACTIVITY CHECK</span><h3>⚠ ${problems.length === 1 ? '1 activity' : `${problems.length} activities`} in this format will be refused</h3><p>Studio tried each activity's own example the way it will check your pages, and these fail. Fix them before writing this book, or every batch that uses them will be refused.</p><ul class="promise-list">${problems.map((item) => `<li class="promise-short"><strong>${safe(item.label)}</strong>: ${safe(item.problem)}</li>`).join('')}</ul><p>To fix: copy this message to Claude, update the blocks in Library → Blocks, then make a new version of the Book Format and fork this book onto it.</p><div class="button-row"><button class="button" id="copy-activity-check" type="button" data-message="${safe(message)}">Copy message for Claude</button></div></section>`;
+}
 function promisesPanel(project) {
   const status = state.promises;
   if (!project.managed || !status?.supported) return '';
@@ -717,6 +727,8 @@ async function openProject(id) {
     catch { state.titlePdf = null; }
     try { state.promises = await api(`/api/projects/${encodeURIComponent(id)}/promises`); }
     catch { state.promises = null; }
+    try { state.activityCheck = (await api(`/api/projects/${encodeURIComponent(id)}/activity-check`)).problems || []; }
+    catch { state.activityCheck = []; }
     if (state.repair) state.openStage = 'build';
     renderProject();
     if (state.current.generation_mode === 'api') await loadKeyStatus();
