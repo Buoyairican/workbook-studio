@@ -134,6 +134,10 @@ class WorkbookService:
                 "This book's category or style definition changed without a new version. "
                 "Its files remain untouched.",
             )
+        if category.runtime is not None:
+            from .mixing_guard import guard
+
+            guard(category.runtime)
         return category
 
     def get_prompt(
