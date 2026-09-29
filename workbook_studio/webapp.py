@@ -1085,6 +1085,11 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         return {"prompt": service.page_batch_prompt(project_id, batch_number,
                                                     body["request"], draft)}
 
+    @app.get("/api/projects/{project_id}/activity-check")
+    def activity_check(project_id: str):
+        return JSONResponse({"problems": service.activity_problems(project_id)},
+                            headers={"Cache-Control": "no-store"})
+
     @app.get("/api/projects/{project_id}/promises")
     def promises_status(project_id: str):
         return JSONResponse(service.promises_status(project_id),

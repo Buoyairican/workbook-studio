@@ -135,9 +135,9 @@ class WorkbookService:
                 "Its files remain untouched.",
             )
         if category.runtime is not None:
-            from .mixing_guard import guard
+            from .activity_check import prepare
 
-            guard(category.runtime)
+            prepare(category.runtime)
         return category
 
     def get_prompt(
@@ -257,6 +257,13 @@ class WorkbookService:
         from .batch_editor import rewrite_prompt
 
         return rewrite_prompt(self, project, batch_number, request, draft)
+
+    def activity_problems(self, project: str | Path) -> list[dict]:
+        """Activities of this book's format whose own examples cannot be saved and printed."""
+        from .activity_check import report
+
+        runtime = self._category_for_project(project).runtime
+        return report(runtime) if runtime is not None else []
 
     def promises_status(self, project: str | Path) -> dict:
         """The book's promises and the pages reserved for them, if its format has them."""
