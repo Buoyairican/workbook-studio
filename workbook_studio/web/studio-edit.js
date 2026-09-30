@@ -19,7 +19,7 @@ const editDraftKey = (view) => `studio-page-edit-${state.current?.id}-${view.bat
 function resetPageEdit() {
   Object.assign(pageEdit, {key:null, loading:false, overview:null, query:'', hits:null,
     view:null, draft:null, focus:null, error:'', notice:'', busy:false, request:'', aiOpen:false,
-    openPages:new Set(), saved:null});
+    openPages:new Set(), saved:null, claudeText:'', claudeStatus:null});
 }
 
 function pageEditKey(project) { return `${project.id}:${(project.completed_batches || []).join(',')}`; }
@@ -40,6 +40,7 @@ function editCard(project) {
     <p>Search for the words or the PDF page you want to change, then edit it right here. Studio checks your change the same way it checks ChatGPT's answers and keeps the old version. <strong>Save and make new PDF</strong> builds a new PDF that replaces the old one.</p>
     <label class="edit-search"><span class="visually-hidden">Search this book</span><input type="search" id="page-search" placeholder="Search words or a PDF page number, e.g. dog or 18" value="${safe(pageEdit.query)}" autocomplete="off"></label>
     <div id="page-hits">${hitsHtml()}</div>
+    <details class="claude-fill edit-claude" ${pageEdit.claudeStatus ? 'open' : ''}><summary>✦ Fill from Claude</summary><p>Paste the pages Claude fixed (a <code>{"studio":"pages", …}</code> code, or a whole batch). Studio opens the right batch and puts the changes in the form. Nothing is saved until you press Save.</p><textarea class="code-area" id="edit-claude-text" rows="3" spellcheck="false" placeholder='Paste here, e.g. {"studio":"pages", "pages":[…]}'>${safe(pageEdit.claudeText || '')}</textarea><div class="button-row"><button class="button button-small button-primary" id="edit-claude-use" type="button">Put Claude's pages in the form</button></div><div id="edit-claude-status" class="claude-fill-status notice ${pageEdit.claudeStatus?.error ? 'notice-error' : 'notice-success'} ${pageEdit.claudeStatus ? '' : 'hidden'}" role="status">${safe(pageEdit.claudeStatus?.message || '')}</div></details>
     <div class="edit-batches"><span>Or open a batch:</span>${chips}</div>
     ${editNotice() ? `<div class="notice notice-info" role="status">${safe(editNotice())}</div>` : ''}
     ${editorHtml()}</section>`;
@@ -275,28 +276,74 @@ function answerJson(text) {
 
 const blockKey = (block) => block && typeof block === 'object' ? `${block.id}@${block.version}` : String(block);
 
+// Put an AI's pages into the open batch's form (all pages, or only the ones it changed).
+function mergeAnswerPages(data, who) {
+  const view = pageEdit.view; if (!view) return 'Open a batch first.';
+  if (!Array.isArray(data?.pages) || !data.pages.length) return `${who}'s answer has no pages. Copy the whole answer again.`;
+  const items = (entry) => Array.isArray(entry?.slots) ? entry.slots : [entry];
+  const draft = JSON.parse(JSON.stringify(pageEdit.draft));
+  for (const page of data.pages) {
+    const index = view.batch.pages.findIndex((before) => before.page === page?.page);
+    if (index < 0) return `Page ${page?.page} is not in batch ${view.batch_number}. Paste one batch at a time.`;
+    const before = view.batch.pages[index];
+    const same = items(page).length === items(before).length && items(page).every((item, slot) =>
+      blockKey(item?.block) === blockKey(items(before)[slot].block) && item?.content && typeof item.content === 'object');
+    if (!same) return `${who}'s answer changed which activities are on page ${page.page}. Ask it to keep the same pages and activities and change only the words.`;
+    const copy = JSON.parse(JSON.stringify(page));
+    for (const slot of (copy.slots || [])) delete slot.key;
+    draft.pages[index] = copy;
+  }
+  pageEdit.draft = draft; pageEdit.error = '';
+  view.pages.forEach((page, index) => {
+    if (JSON.stringify(draft.pages[index]) !== JSON.stringify(view.batch.pages[index])) pageEdit.openPages.add(page.page);
+  });
+  try { sessionStorage.setItem(editDraftKey(view), JSON.stringify(draft)); } catch {}
+  renderEditCard();
+  toast(`${who}'s pages are in the form. Check the yellow boxes, then save.`);
+  $('#page-editor .edit-changed')?.scrollIntoView({behavior:'smooth', block:'center'});
+  return null;
+}
+
 function useChatGptAnswer() {
-  const view = pageEdit.view; if (!view) return;
   let data;
   try { data = answerJson($('#edit-answer')?.value); }
   catch (error) { showEditError(error.message); return; }
-  const same = Array.isArray(data.pages) && data.pages.length === view.batch.pages.length &&
-    data.pages.every((page, index) => {
-      const before = view.batch.pages[index];
-      const items = (entry) => Array.isArray(entry?.slots) ? entry.slots : [entry];
-      return page?.page === before.page && items(page).length === items(before).length &&
-        items(page).every((item, slot) => blockKey(item?.block) === blockKey(items(before)[slot].block) && item?.content && typeof item.content === 'object');
-    });
-  if (!same) { showEditError('ChatGPT\'s answer changed which pages or activities are in this batch. Ask it to keep the same pages and activities and change only the words.'); return; }
-  for (const page of data.pages) for (const slot of (page.slots || [])) delete slot.key;
-  pageEdit.draft = data; pageEdit.error = '';
-  view.pages.forEach((page, index) => {
-    if (JSON.stringify(data.pages[index]) !== JSON.stringify(view.batch.pages[index])) pageEdit.openPages.add(page.page);
-  });
-  try { sessionStorage.setItem(editDraftKey(view), JSON.stringify(data)); } catch {}
-  renderEditCard();
-  toast('ChatGPT\'s answer is in the pages. Check the yellow boxes, then save.');
-  $('#page-editor .edit-changed')?.scrollIntoView({behavior:'smooth', block:'center'});
+  const problem = mergeAnswerPages(data, 'ChatGPT');
+  if (problem) showEditError(problem);
+}
+
+function showClaudeStatus(message, error=true) {
+  pageEdit.claudeStatus = message ? {message, error} : null;
+  const box = $('#edit-claude-status'); if (!box) return;
+  box.textContent = message || '';
+  box.className = `claude-fill-status notice ${error ? 'notice-error' : 'notice-success'} ${message ? '' : 'hidden'}`;
+  if (message) box.closest('details').open = true;
+}
+
+async function fillPagesFromClaude() {
+  const text = $('#edit-claude-text')?.value || '';
+  if (!text.trim()) { showClaudeStatus('Paste the pages Claude gave you first.'); return; }
+  let data;
+  try { data = answerJson(text); }
+  catch (error) { showClaudeStatus(error.message); return; }
+  if (data.studio && data.studio !== 'pages') { showClaudeStatus(`This is a ${data.studio} code. Paste it where Claude said (Library or New workbook), not here.`); return; }
+  const numbers = Array.isArray(data.pages) ? data.pages.map((page) => page?.page) : [];
+  if (!numbers.length) { showClaudeStatus('Studio found no pages in this code. Copy Claude\'s whole code block again.'); return; }
+  const batches = pageEdit.overview?.batches || [];
+  const owner = (number) => batches.find((batch) => (batch.pages || []).includes(number));
+  const missing = numbers.find((number) => !owner(number));
+  if (missing !== undefined) { showClaudeStatus(`Page ${missing} is not in this book. Check that Claude kept the page numbers from Studio.`); return; }
+  const found = [...new Set(numbers.map((number) => owner(number).number))];
+  if (found.length > 1) { showClaudeStatus(`These pages are in batches ${found.join(' and ')}. Ask Claude for one code per batch and paste them one at a time.`); return; }
+  const batch = owner(numbers[0]);
+  if (!batch.saved) { showClaudeStatus(`Batch ${batch.number} is not written yet. Write it in Production steps first.`); return; }
+  if (pageEdit.view?.batch_number !== batch.number) {
+    await openEditBatch(batch.number);
+    if (pageEdit.view?.batch_number !== batch.number) return;
+  }
+  pageEdit.claudeText = '';
+  const problem = mergeAnswerPages(data, 'Claude');
+  showClaudeStatus(problem || `Claude's changes to ${numbers.length === 1 ? 'page' : 'pages'} ${numbers.join(', ')} are in batch ${batch.number} below. Check them, then save.`, !!problem);
 }
 
 async function copyEditPrompt() {
@@ -365,6 +412,8 @@ function bindEditPanel() {
   const search = $('#page-search');
   if (!search) return;
   search.addEventListener('input', () => searchPages(search.value));
+  $('#edit-claude-text')?.addEventListener('input', (event) => { pageEdit.claudeText = event.target.value; });
+  $('#edit-claude-use')?.addEventListener('click', fillPagesFromClaude);
   bindHits();
   document.querySelectorAll('.edit-batches [data-edit-batch]').forEach((button) => button.addEventListener('click', () => openEditBatch(Number(button.dataset.editBatch))));
   const editor = $('#page-editor');
