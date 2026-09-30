@@ -855,13 +855,31 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             body = json.loads(await _limited_body(request, 4096))
         except ValueError:
             raise StudioError("invalid_book_details", "Choose a category for the new version.") from None
-        if (not isinstance(body, dict) or set(body) != {"category_id", "category_version"}
+        if (not isinstance(body, dict)
+                or not {"category_id", "category_version"} <= set(body)
+                or not set(body) <= {"category_id", "category_version", "keep_content"}
                 or not isinstance(body["category_id"], str)
-                or type(body["category_version"]) is not int):
+                or type(body["category_version"]) is not int
+                or not isinstance(body.get("keep_content", False), bool)):
             raise StudioError("invalid_book_details", "Choose a category for the new version.")
+        if body.get("keep_content"):
+            with job_lock:
+                if any(job["project_id"] == project_id and job["state"] in ("queued", "running")
+                       for job in jobs.values()):
+                    raise StudioError("project_busy", "This book is building or writing right "
+                                      "now. Wait for it to finish, then fork it.")
+            snapshot, report = await run_in_threadpool(
+                service.fork_keeping_pages, project_id, body["category_id"],
+                body["category_version"])
+            return {**_snapshot_data(snapshot), "carried": report}
         return _snapshot_data(service.fork_project(
             project_id, body["category_id"], body["category_version"],
         ))
+
+    @app.get("/api/projects/{project_id}/fork-preview")
+    def fork_preview(project_id: str, category_id: str, category_version: int):
+        return JSONResponse(service.fork_preview(project_id, category_id, category_version),
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/projects/{project_id}/prompts/{stage}")
     def prompt(project_id: str, stage: str, batch_number: int | None = None):
@@ -1127,6 +1145,22 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.get("/api/projects/{project_id}/activity-check")
     def activity_check(project_id: str):
         return JSONResponse({"problems": service.activity_problems(project_id)},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/projects/{project_id}/format")
+    def book_format(project_id: str):
+        path = service.resolve_project(project_id)
+        try:
+            category = json.loads((path / "meta.json").read_text(encoding="utf-8"))["studio"]["category"]
+            return {"id": category["id"], "version": category["version"]}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {"id": None, "version": None}
+
+    @app.get("/api/projects/{project_id}/carried")
+    def carried_report(project_id: str):
+        from .fork_carry import load_report
+
+        return JSONResponse({"report": load_report(service.resolve_project(project_id))},
                             headers={"Cache-Control": "no-store"})
 
     @app.get("/api/projects/{project_id}/promises")
