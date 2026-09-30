@@ -71,6 +71,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     credential_store = credential_store or WindowsCredentialStore()
     provider_factory = provider_factory or AnthropicProvider
     token = secrets.token_urlsafe(32)
+    from . import code_version as versions
+
+    started_version = versions.code_version()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workbook-build")
     jobs: dict[str, dict] = {}
     cancellations: dict[str, threading.Event] = {}
@@ -224,8 +227,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.get("/api/session")
     async def session():
+        current = await run_in_threadpool(versions.code_version)
         return JSONResponse(
-            {"app": "workbook-studio", "token": token},
+            {"app": "workbook-studio", "token": token, "version": started_version,
+             "outdated": current != started_version},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -1210,6 +1215,35 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 details=(str(exc),),
             ) from None
         return {"message": "Output folder opened."}
+
+    @app.post("/api/restart")
+    def restart_studio():
+        """Start the updated Studio in place of this one (after an update on disk)."""
+        import subprocess
+
+        with job_lock:
+            if any(job["state"] in ("queued", "running") for job in jobs.values()):
+                raise StudioError("studio_busy", "A book is building or writing right now. "
+                                  "Wait for it to finish, then restart Studio.")
+        options = {"cwd": str(Path(__file__).resolve().parent.parent),
+                   "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                   "stderr": subprocess.DEVNULL}
+        if os.name == "nt":
+            options["creationflags"] = (subprocess.DETACHED_PROCESS
+                                        | subprocess.CREATE_NEW_PROCESS_GROUP)
+        else:
+            options["start_new_session"] = True
+        try:
+            subprocess.Popen([sys.executable, "-m", "workbook_studio.launch", "--replace",
+                              "--no-browser"], **options)
+        except OSError as exc:
+            raise StudioError("restart_failed", "Studio could not restart itself. Click Quit "
+                              "Studio, then open it again from the desktop icon.",
+                              details=(str(exc),)) from None
+        callback = getattr(app.state, "stop_server", None)
+        if callback:
+            threading.Timer(0.5, callback).start()
+        return {"message": "Studio is restarting with the update."}
 
     @app.post("/api/quit")
     def quit_studio():
