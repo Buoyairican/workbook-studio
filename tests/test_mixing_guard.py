@@ -109,3 +109,14 @@ def test_an_instruction_in_the_blocks_own_example_is_learned():
     assert "pictures" in runtime.profiles[BLOCK["id"]].can
     assert not any("cannot do" in problem for problem in check_slot(
         runtime.profiles[BLOCK["id"]], {**SAMPLE, "instruction": "Colour each picture."}))
+
+
+def test_an_activity_forced_to_print_answers_in_order_is_reported():
+    from workbook_studio.activity_check import report
+
+    ruled = {**BLOCK, "rules": {**BLOCK["rules"], "assertions": [
+        {"type": "equals", "left_field": "pictures", "right_field": "words"}]}}
+    runtime = _Runtime(ruled, equal=True)
+    runtime.blocks.render = runtime.blocks.answer = lambda block_id, content: ""
+    problems = report(runtime)
+    assert len(problems) == 1 and "straight lines" in problems[0]["problem"]

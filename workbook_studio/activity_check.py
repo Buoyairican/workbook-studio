@@ -101,6 +101,11 @@ def prepare(runtime) -> None:
             profile = _learn(profile, examples)
             profiles[block_id] = profile
         reason = _trouble(runtime, block_id, profile, examples)
+        if not reason and block_id in getattr(runtime, "_kept_in_order", ()):
+            reason = ("Its own rules make both columns print in the same order, so every "
+                      "answer sits straight across from its question and the child just "
+                      "draws straight lines. Remove the rule that the two lists must be "
+                      "equal, so Studio can mix the answer column.")
         if reason:
             package = runtime.packages[block_id]
             label = getattr(package, "label", None) or getattr(profile, "label", None) or block_id

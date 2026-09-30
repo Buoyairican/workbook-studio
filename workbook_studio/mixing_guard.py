@@ -60,7 +60,11 @@ def guard(runtime) -> None:
     profiles = getattr(runtime, "profiles", None)
     if not isinstance(profiles, dict) or getattr(runtime, "_mixing_guarded", False):
         return
+    kept_in_order = []
     for block_id, profile in list(profiles.items()):
         if profile.arrangement and _mixing_breaks(runtime, block_id, profile):
+            if profile.arrangement.get("type") in ("pairs", "bank", "sort"):
+                kept_in_order.append(block_id)
             profiles[block_id] = replace(profile, arrangement=None)
+    runtime._kept_in_order = kept_in_order
     runtime._mixing_guarded = True
