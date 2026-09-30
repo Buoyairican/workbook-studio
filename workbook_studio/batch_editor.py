@@ -410,6 +410,7 @@ def save_batch(service, project, number: int, text: str, expected_sha256: str) -
         if not isinstance(data, dict):
             raise StudioError("invalid_response", "Paste one complete JSON object.",
                               stage=Stage.CONTENT)
+        service._check_chains(book.runtime, Stage.CONTENT, data)
         updated = _checked(book, number, saved, data)
         if updated == saved:
             return {"batch_number": number, "changed": False, "pages": []}

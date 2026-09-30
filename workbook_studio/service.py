@@ -146,9 +146,15 @@ class WorkbookService:
     ) -> str:
         category = self._category_for_project(project)
         if category.runtime is not None:
-            return category.runtime.get_prompt(
+            prompt = category.runtime.get_prompt(
                 self, project, stage, batch_number=batch_number,
             )
+            from .word_chains import HINT, uses_chains
+
+            if str(getattr(stage, "value", stage)) == "content" and uses_chains(category.runtime):
+                prompt = prompt.replace("Block contracts:", HINT + "\nBlock contracts:", 1) \
+                    if "Block contracts:" in prompt else prompt + "\n" + HINT
+            return prompt
         return ManagedStages(self, project).prompt(stage, batch_number=batch_number)
 
     def accept_response(
@@ -161,12 +167,31 @@ class WorkbookService:
             from .plan_variety import rescue_outline
 
             payload = rescue_outline(category.runtime, self, project, stage, payload)
+            self._check_chains(category.runtime, stage, payload)
             return category.runtime.accept_response(
                 self, project, stage, payload, batch_number=batch_number,
             )
         return ManagedStages(self, project).accept(
             stage, payload, batch_number=batch_number,
         )
+
+    @staticmethod
+    def _check_chains(runtime, stage, payload) -> None:
+        """Refuse "change one letter" steps a child cannot do, in any activity."""
+        from .stages import _parse_response
+        from .word_chains import batch_problems
+
+        if str(getattr(stage, "value", stage)) != "content":
+            return
+        try:
+            data = _parse_response(payload, Stage.CONTENT)
+        except StudioError:
+            return                      # the runtime explains unreadable answers
+        problems = batch_problems(runtime, data)
+        if problems:
+            raise StudioError("invalid_response",
+                              "Some pages need changes before they can be saved.",
+                              details=tuple(problems[:25]), stage=Stage.CONTENT)
 
     def validate_build(self, project: str | Path):
         """Check all build inputs without rendering or touching the output."""
