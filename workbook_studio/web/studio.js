@@ -1841,6 +1841,26 @@ async function openLibrary() {
   else $('#main').innerHTML = '<div class="card library-loading">Opening the Studio Library…</div>';
   await loadLibrary();
 }
+// From a book's page editor: open this block in the Library, ready to save a new version.
+async function openBlockInLibrary(id, version) {
+  if (state.libraryOpen && editingLibrary()) leaveLibraryEditor();
+  state.libraryTab = 'blocks'; state.librarySearch.blocks = '';
+  await openLibrary();
+  const versions = (state.library?.blocks || []).filter((item) => item.id === id);
+  if (!versions.length) {
+    state.libraryError = `The block "${id}" is not in your Library, so it cannot get a new version here.`;
+    renderLibrary(); return;
+  }
+  const newest = versions.reduce((best, item) => item.version > best.version ? item : best);
+  state.libraryDrafts.blocks = {id:newest.id, label:newest.label, spec:JSON.parse(JSON.stringify(newest.spec))};
+  state.blockLabPrompt = ''; state.blockLabPackage = '';
+  const note = version && version !== newest.version ? ` Your book uses v${version}; this starts from the newest, v${newest.version}.` : '';
+  state.libraryError = '';
+  state.libraryNotice = `Editing a new version of ${newest.label}. The old version is protected.${note} After saving it, make a new version of your Book Format with it, then open your book and use Fork this book → Keep this book's pages.`;
+  renderLibrary();
+  $('#library-form input[name="label"]')?.focus();
+  document.querySelector('.library-editor')?.scrollIntoView({behavior:'smooth', block:'start'});
+}
 async function showForkForm() {
   const categories = (state.definitions?.categories || []).filter((item) => item.id !== 'legacy-workbook');
   $('#fork-category').innerHTML = categories.map((item) => `<option value="${safe(definitionKey(item))}">${safe(item.label)} · v${item.version}</option>`).join('');
