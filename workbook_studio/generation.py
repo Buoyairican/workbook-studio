@@ -102,9 +102,13 @@ class WindowsCredentialStore:
             )
         return keyring
 
-    def get(self) -> str | None:
+    def _service(self, provider: str | None) -> str:
+        # Anthropic keeps its original entry, so keys saved before still work.
+        return self.SERVICE if provider in (None, "anthropic") else f"Workbook Studio {provider} API"
+
+    def get(self, provider: str | None = None) -> str | None:
         try:
-            return self._keyring().get_password(self.SERVICE, self.USER)
+            return self._keyring().get_password(self._service(provider), self.USER)
         except StudioError:
             raise
         except Exception:
@@ -112,11 +116,11 @@ class WindowsCredentialStore:
                 "credential_store_unavailable", "The saved API key could not be read."
             ) from None
 
-    def set(self, key: str) -> None:
+    def set(self, key: str, provider: str | None = None) -> None:
         if not isinstance(key, str) or not key.strip() or len(key) > 4096:
             raise StudioError("invalid_api_key", "Enter a valid API key.")
         try:
-            self._keyring().set_password(self.SERVICE, self.USER, key.strip())
+            self._keyring().set_password(self._service(provider), self.USER, key.strip())
         except StudioError:
             raise
         except Exception:

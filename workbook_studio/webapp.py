@@ -787,6 +787,37 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             {"configured": True}, headers={"Cache-Control": "no-store"},
         )
 
+    @app.get("/api/settings/ai")
+    def ai_settings_status():
+        from . import ai_providers
+
+        return JSONResponse(ai_providers.public(credential_store, projects_root),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/settings/ai")
+    async def save_ai_settings(request: Request):
+        from . import ai_providers
+
+        try:
+            body = json.loads(await _limited_body(request, 16_384))
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("provider"), str):
+            raise StudioError("invalid_provider", "Choose an AI provider from the list.")
+        provider = body["provider"]
+        if provider not in ai_providers.PROVIDERS:
+            raise StudioError("invalid_provider", "Choose an AI provider from the list.")
+        key = body.get("key") if isinstance(body.get("key"), str) else ""
+        if key.strip():
+            ai_providers.set_key(credential_store, provider, key)
+        elif (ai_providers.PROVIDERS[provider]["needs_key"]
+              and not ai_providers.ready(credential_store, {"provider": provider})):
+            raise StudioError("invalid_api_key", "Paste the API key for this provider.")
+        ai_providers.save(projects_root, provider, str(body.get("model") or ""),
+                          str(body.get("base_url") or ""))
+        return JSONResponse(ai_providers.public(credential_store, projects_root),
+                            headers={"Cache-Control": "no-store"})
+
     @app.post("/api/projects")
     async def create_project(request: Request):
         try:
@@ -952,7 +983,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             raise StudioError(
                 "api_mode_required", "This book was set up for manual ChatGPT mode."
             )
-        if selected != "build" and not credential_store.get():
+        from . import ai_providers
+
+        ai = ai_providers.load(projects_root)
+        if selected != "build" and not ai_providers.ready(credential_store, ai):
             raise StudioError(
                 "api_key_required", "Save an API key in API settings before generating."
             )
@@ -986,10 +1020,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             try:
                 provider = None
                 if selected != "build":
-                    key = credential_store.get()
-                    if not key:
+                    key = ai_providers.get_key(credential_store, ai["provider"])
+                    if not key and ai_providers.PROVIDERS[ai["provider"]]["needs_key"]:
                         raise StudioError("api_key_required", "The saved API key is missing.")
-                    provider = provider_factory(key)
+                    provider = ai_providers.make_provider(ai, key, provider_factory)
                 run_generation(
                     service, project_id, selected, provider,
                     cancel=stop, progress=progress,

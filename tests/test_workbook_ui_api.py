@@ -40,10 +40,14 @@ def test_browser_api_setup_generation_error_and_manual_fallback(tmp_path):
             page.locator('input[name="audience"]').fill("ages 7-9")
             page.locator('input[name="pages"]').fill("24")
             page.locator('#generation-mode').select_option("api")
-            page.locator('#book-form button[type="submit"]').click()
-            page.locator("#configure-api-key").click()
+            # Choosing automatic mode asks for the key at once.
+            page.locator("#key-dialog[open]").wait_for()
+            assert page.locator("#ai-provider").input_value() == "anthropic"
+            assert "NVIDIA" in page.locator("#ai-provider").inner_text()
             page.locator("#anthropic-key").fill("test-key-for-local-browser-test")
             page.locator('#key-form button[type="submit"]').click()
+            page.locator("#key-dialog:not([open])").wait_for(state="attached")
+            page.locator('#book-form button[type="submit"]').click()
             page.locator("#start-automatic:enabled").wait_for()
             assert page.locator("#anthropic-key").input_value() == ""
             page.locator("#start-automatic").click()
