@@ -2296,9 +2296,43 @@ $('#book-form').addEventListener('submit', async (event) => {
   finally { submit.disabled = false; }
 });
 
+// After an update Studio may still be running its old program in the
+// background; offer to restart it with the new one.
+function showUpdateBanner(show) {
+  let bar = $('#update-banner');
+  if (!show) { bar?.remove(); return; }
+  if (bar) return;
+  bar = document.createElement('div'); bar.id = 'update-banner'; bar.className = 'update-banner'; bar.setAttribute('role', 'alert');
+  bar.innerHTML = '<span><strong>Studio was updated.</strong> Restart it to use the new version. Your work is saved.</span><button class="button button-primary button-small" id="restart-studio" type="button">Restart Studio now</button>';
+  document.body.prepend(bar);
+  $('#restart-studio').addEventListener('click', restartStudio);
+}
+async function checkForUpdate() {
+  if (Date.now() - (checkForUpdate.last || 0) < 15000) return;
+  checkForUpdate.last = Date.now();
+  try { const session = await (await fetch('/api/session', {cache:'no-store'})).json(); showUpdateBanner(!!session.outdated); }
+  catch { /* Studio is closing or restarting */ }
+}
+async function restartStudio() {
+  const button = $('#restart-studio'); if (!button) return;
+  button.disabled = true; button.textContent = 'Restarting…';
+  try { await api('/api/restart', {method:'POST'}); }
+  catch (error) { button.disabled = false; button.textContent = 'Restart Studio now'; toast(error.message); return; }
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+      const session = await (await fetch('/api/session', {cache:'no-store'})).json();
+      if (session.version && session.version !== state.version && !session.outdated) { location.reload(); return; }
+    } catch { /* still restarting */ }
+  }
+  button.textContent = 'Please open Studio again from the desktop icon';
+}
+window.addEventListener('focus', checkForUpdate);
+
 (async () => {
   try {
     const session = await api('/api/session'); state.token = session.token;
+    state.version = session.version; showUpdateBanner(!!session.outdated); checkForUpdate.last = Date.now();
     const requested = new URLSearchParams(location.search).get('project');
     history.replaceState({view:'home'}, '');
     // Show Studio at once; the books and formats arrive together.

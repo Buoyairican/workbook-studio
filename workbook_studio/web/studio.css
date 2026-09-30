@@ -65,3 +65,4 @@
 .edit-actions{margin-top:16px}#edit-error{margin-top:12px;white-space:pre-line}
 @media (max-width:640px){.edit-card{padding:18px 16px}.page-hit{grid-template-columns:1fr}.page-hit em{white-space:normal}.edit-field,.edit-field.edit-number{flex-basis:100%}}
 .activity-check-card{margin:0 0 22px;padding:22px 24px;border-color:#e9b8b2;background:#fffafa}.activity-check-card h3{margin:4px 0 6px;color:#8f2d25}.activity-check-card p{font-size:13px;color:var(--muted);line-height:1.55}
+.update-banner{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:40;display:flex;gap:14px;align-items:center;max-width:calc(100% - 32px);padding:10px 14px 10px 18px;background:#fff3d9;color:#6b4a0f;border:1px solid #f0d49a;border-radius:12px;box-shadow:0 10px 30px rgba(60,45,10,.18);font-size:13px}
