@@ -26,6 +26,15 @@ key keeps the true pairs. Each book can also list its **promises** (for example
 those pages and tells ChatGPT exactly which items must deliver them. All of this is
 read from each block itself, so blocks made in Block Lab get it too.
 
+### Automatic books with any AI
+
+Books created with **Automatic with an AI API key** are written by the AI you
+choose when the key box opens: Anthropic (Claude, best results), NVIDIA, Google
+Gemini, OpenRouter, Groq, OpenAI, a free local Ollama, or any other
+OpenAI-compatible service. The model name is editable. Keys stay in Windows
+Credential Manager, one per provider, and every answer passes the same checks as
+a pasted one; free or smaller models simply fail those checks more often.
+
 ### Edit a finished book's pages
 
 Every book made with a Book Format has an **Edit pages** card on its page once

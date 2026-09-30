@@ -104,7 +104,7 @@ function automaticPanel(project) {
   if (!project.managed || project.generation_mode !== 'api') return '';
   const running = !!state.generationJob && state.generationJob.projectId === project.id;
   const keyMessage = state.keyStatusError || (state.keyConfigured === null ? 'Checking API key…' :
-    state.keyConfigured ? 'API key saved on this PC' : 'Add an API key to start automatic generation');
+    state.keyConfigured ? `Using ${aiPreset(state.ai?.provider)?.label || 'your API key'}${state.ai?.provider && state.ai.provider !== 'anthropic' ? ` · ${state.ai.model}` : ''}` : 'Add an API key to start automatic generation');
   const progress = state.generationProgress;
   const complete = progress && Number.isFinite(progress.completed) ? progress.completed : null;
   const total = progress && Number.isFinite(progress.total) ? progress.total : null;
@@ -117,7 +117,7 @@ function automaticPanel(project) {
     `API usage: ${inputTokens ?? 0} input tokens · ${outputTokens ?? 0} output tokens` : '';
   return `<section class="automatic-card card" aria-label="Automatic generation">
     <div class="automatic-heading"><div><span class="eyebrow">AUTOMATIC GENERATION</span><h2>Generate this book with the API</h2><p>Studio saves each checked answer as it goes. If you stop, you can resume from the next unfinished step—or use the manual prompts below.</p></div><span class="key-badge ${state.keyConfigured ? 'ready' : ''}">${safe(keyMessage)}</span></div>
-    <div class="button-row"><button class="button button-primary" id="start-automatic" type="button" ${running || state.job || !state.keyConfigured ? 'disabled' : ''}>${project.latest_pdf ? 'Resume any unfinished steps' : 'Start or resume whole book'}</button><button class="button" id="configure-api-key" type="button">${state.keyConfigured ? 'Change API key' : 'Set up API key'}</button>${running ? '<button class="button" id="cancel-automatic" type="button">Stop after current request</button>' : ''}</div>
+    <div class="button-row"><button class="button button-primary" id="start-automatic" type="button" ${running || state.job || !state.keyConfigured ? 'disabled' : ''}>${project.latest_pdf ? 'Resume any unfinished steps' : 'Start or resume whole book'}</button><button class="button" id="configure-api-key" type="button">${state.keyConfigured ? 'Change AI or key' : 'Set up API key'}</button>${running ? '<button class="button" id="cancel-automatic" type="button">Stop after current request</button>' : ''}</div>
     <p class="credential-note">Your key stays in Windows Credential Manager, not in book files. API requests may incur provider charges.</p>
     <div id="api-progress" class="${running ? '' : 'hidden'}" role="status"><div class="progress-track"><div class="progress-fill" id="api-progress-fill" style="width:${fraction}%"></div></div><p id="api-progress-message">${safe(progress?.message || 'Preparing automatic generation…')}</p><small id="api-progress-count">${safe(count)}</small>${usageText ? `<small id="api-usage">${safe(usageText)}</small>` : ''}</div>
     <div id="api-notice" class="notice notice-error ${state.generationNotice ? '' : 'hidden'}" role="alert">${safe(state.generationNotice)}</div>
@@ -513,7 +513,8 @@ async function saveAnswer(name) {
 
 async function loadKeyStatus() {
   try {
-    const result = await api('/api/settings/anthropic-key');
+    const result = await api('/api/settings/ai');
+    state.ai = result;
     state.keyConfigured = !!result.configured;
     state.keyStatusError = '';
   } catch (error) {
@@ -523,11 +524,35 @@ async function loadKeyStatus() {
   if (state.current?.generation_mode === 'api') renderProject();
 }
 
-function showKeyForm() {
+// The AI settings dialog: provider, model, address and key.
+function aiPreset(id) { return (state.ai?.providers || []).find((item) => item.id === id); }
+function renderAiFields(keepValues=false) {
+  const id = $('#ai-provider').value;
+  const preset = aiPreset(id) || {};
+  const saved = state.ai?.provider === id;
+  const configured = !!state.ai?.configured_by_provider?.[id];
+  $('#ai-provider-note').textContent = preset.note || '';
+  $('#ai-model-field').classList.toggle('hidden', id === 'anthropic');
+  $('#ai-base-url-field').classList.toggle('hidden', !['custom', 'ollama'].includes(id));
+  $('#ai-key-field').classList.toggle('hidden', !preset.needs_key);
+  if (!keepValues) {
+    $('#ai-model').value = saved ? state.ai.model : (preset.model || '');
+    $('#ai-base-url').value = saved ? state.ai.base_url : (preset.base_url || '');
+    $('#anthropic-key').value = '';
+  }
+  $('#ai-key-label').textContent = `${preset.label || 'API'} key`;
+  $('#anthropic-key').placeholder = configured ? 'A key is saved. Paste a new one only to replace it.' : 'Paste your API key';
+  $('#ai-key-help').innerHTML = preset.key_url ? `Don't have one? <a href="${safe(preset.key_url)}" target="_blank" rel="noopener noreferrer">Get a ${safe(preset.label)} key ↗</a>` : '';
+}
+async function showKeyForm() {
   $('#key-error').classList.add('hidden');
   $('#key-form').reset();
-  $('#key-dialog').showModal();
-  $('#anthropic-key').focus();
+  if (!state.ai?.providers) { try { state.ai = await api('/api/settings/ai'); } catch (error) { toast(error.message); return; } }
+  $('#ai-provider').innerHTML = state.ai.providers.map((item) => `<option value="${safe(item.id)}">${safe(item.label)}${state.ai.configured_by_provider?.[item.id] && item.needs_key ? ' · key saved' : ''}</option>`).join('');
+  $('#ai-provider').value = state.ai.provider;
+  renderAiFields();
+  if (!$('#key-dialog').open) $('#key-dialog').showModal();
+  ($('#ai-key-field').classList.contains('hidden') ? $('#ai-model') : $('#anthropic-key')).focus();
 }
 
 function closeKeyForm() {
@@ -2246,21 +2271,25 @@ $('#key-form').addEventListener('submit', async (event) => {
   const form = event.currentTarget;
   if (!form.reportValidity()) return;
   const key = form.elements.namedItem('key').value.trim();
+  const provider = $('#ai-provider').value;
   const button = form.querySelector('[type="submit"]'); button.disabled = true;
   try {
-    await api('/api/settings/anthropic-key', {method:'POST', body:JSON.stringify({key})});
-    state.keyConfigured = true; state.keyStatusError = '';
+    state.ai = await api('/api/settings/ai', {method:'POST', body:JSON.stringify({
+      provider, key, model:$('#ai-model').value, base_url:$('#ai-base-url').value})});
+    state.keyConfigured = !!state.ai.configured; state.keyStatusError = '';
     closeKeyForm();
-    toast('API key saved securely on this PC.');
+    toast(`${aiPreset(provider)?.label || 'AI'} is set up on this PC.`);
     if (state.current?.generation_mode === 'api') renderProject();
   } catch (error) {
     const box = $('#key-error'); box.textContent = error.message; box.classList.remove('hidden');
   } finally { button.disabled = false; }
 });
+$('#ai-provider').addEventListener('change', () => renderAiFields());
 $('#generation-mode').addEventListener('change', (event) => {
   $('#generation-help').textContent = event.target.value === 'api' ?
-    'Uses your own Anthropic API key. You can still copy and paste answers manually. API use may incur charges.' :
+    'Uses your own AI API key (Claude, NVIDIA, Gemini and more). You can still copy and paste answers manually. Paid providers may charge for use.' :
     'No API key is needed for copy & paste.';
+  if (event.target.value === 'api') showKeyForm();
 });
 $('#category-select').addEventListener('change', renderCategoryFields);
 $('#book-form').elements.namedItem('year').value = new Date().getFullYear();

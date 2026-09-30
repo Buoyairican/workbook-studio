@@ -39,7 +39,7 @@
         <label class="field">Page size<select name="trim"><option value="6x9">6 × 9 inches</option><option value="8.5x11">8.5 × 11 inches</option></select></label>
         <label class="field">Content pages<input name="pages" type="number" min="18" max="822" step="2" value="80" required><small>Choose an even number from 18 to 822. Front matter adds 6 pages.</small></label>
         <label class="field">Publication year<input name="year" type="number" min="1900" max="2100" required></label>
-        <label class="field">Generation method<select name="generation_mode" id="generation-mode"><option value="manual">Copy & paste with ChatGPT</option><option value="api">Automatic via Anthropic API</option></select><small id="generation-help">No API key is needed for copy & paste.</small></label>
+        <label class="field">Generation method<select name="generation_mode" id="generation-mode"><option value="manual">Copy & paste with ChatGPT</option><option value="api">Automatic with an AI API key (Claude, NVIDIA, Gemini…)</option></select><small id="generation-help">No API key is needed for copy & paste.</small></label>
         <div id="category-extra-fields" class="form-grid field-wide"></div>
         <label class="field field-wide">Book promises <span class="required">Optional · Book Formats made after this update</span><textarea name="promises_text" rows="3" placeholder="10 x Choice Question: one real CVC word and two made-up words"></textarea><small>One per line: how many, the activity, then what each one must be. Studio reserves those pages. You can change them later on the book page.</small></label>
       </div>
@@ -49,11 +49,14 @@
   </dialog>
   <dialog id="key-dialog" class="modal key-modal">
     <form id="key-form" novalidate>
-      <div class="modal-head"><div><span class="eyebrow">AUTOMATIC GENERATION</span><h2>Connect your API key</h2><p>Use your own Anthropic API key to let Studio generate the remaining writing automatically.</p></div><button id="close-key-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
-      <label class="field field-wide">Anthropic API key<input id="anthropic-key" name="key" type="password" required autocomplete="off" spellcheck="false" placeholder="Paste your API key"></label>
-      <p class="credential-note">The key is stored in Windows Credential Manager, not in your book files. Automatic requests send your book prompts to Anthropic and may incur charges from the provider. You can still use the manual ChatGPT copy-and-paste steps at any time.</p>
+      <div class="modal-head"><div><span class="eyebrow">AUTOMATIC GENERATION</span><h2>Connect an AI with your API key</h2><p>Choose which AI writes your automatic books, then paste its key. Every answer is still checked before it is saved.</p></div><button id="close-key-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
+      <label class="field field-wide">AI provider<select id="ai-provider" name="provider"></select><small id="ai-provider-note"></small></label>
+      <label class="field field-wide" id="ai-model-field">Model name<input id="ai-model" name="model" type="text" autocomplete="off" spellcheck="false"><small>Copy the exact model name from the provider's website if this one does not work.</small></label>
+      <label class="field field-wide" id="ai-base-url-field">API address<input id="ai-base-url" name="base_url" type="url" autocomplete="off" spellcheck="false" placeholder="https://…/v1"></label>
+      <label class="field field-wide" id="ai-key-field"><span id="ai-key-label">API key</span><input id="anthropic-key" name="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your API key"><small id="ai-key-help"></small></label>
+      <p class="credential-note">The key is stored in Windows Credential Manager, not in your book files. Automatic requests send your book prompts to the provider you chose and may cost money with paid providers. You can still use the ChatGPT copy-and-paste steps at any time.</p>
       <div id="key-error" class="notice notice-error hidden" role="alert"></div>
-      <div class="modal-actions"><button id="cancel-key-dialog" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Save key on this PC</button></div>
+      <div class="modal-actions"><button id="cancel-key-dialog" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Save on this PC</button></div>
     </form>
   </dialog>
   <dialog id="fork-dialog" class="modal key-modal">
