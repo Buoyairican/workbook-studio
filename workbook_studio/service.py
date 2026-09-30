@@ -55,6 +55,9 @@ STYLE_VERSION = LEGACY_STYLE_VERSION
 class WorkbookService:
     def __init__(self, projects_root: Path, *, registry=None):
         self.projects_root = projects_root.resolve()
+        from .print_browser import install
+
+        install()            # big picture books must not crash the print browser
         base_registry = registry or default_registry()
         self.guided_manager = None
         # project name -> (registry, file signature, snapshot); see snapshot().
