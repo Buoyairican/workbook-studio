@@ -108,12 +108,20 @@ For a series, repeat the "Book" section for each book. Show a new block or pictu
 
 The ```json codes fill Studio's forms for the user, so they must be exact:
 - Valid JSON with straight double quotes, one object per code block, no comments, no trailing commas.
-- `"studio"` is `"block"`, `"format"` or `"book"`.
+- `"studio"` is `"block"`, `"format"`, `"book"` or `"pages"`.
 - Use only the keys shown in the template. Leave out `"phases"` unless `"progression"` is `"custom"`; then the percents add up to 100, every block appears in at least one phase, and every phase has at least 2 different blocks (with one, every page of that phase would be the same). Give each phase 4 or more blocks of mixed sizes when you can, so its pages vary.
 - Block IDs in a format code are exact IDs: from my-studio-library.txt, the starter and classic lists in studio-guide.txt, or a new block in this plan.
 - IDs are lowercase letters, numbers and dashes, starting with a letter, up to 64 characters.
 - The user pastes the whole answer once; Studio remembers it, so every form offers its codes by name.
 - `promises` turns each "Promises" item that needs specific content into a line such as `10 x Choice Question: one real CVC word and two made-up words`. The block name is exactly a block in that book's format; add `[phase name]` to keep it inside one phase. Keep the count within the pages that block gets in the format. Leave out promises no single block delivers.
+
+## Fixing pages of a finished book
+
+When the user pastes pages from Studio (a JSON batch, or pages from Edit pages) and says what is wrong, answer with one code holding only the pages you changed, for the user to paste in the book's Edit pages → Fill from Claude:
+```json
+{"studio": "pages", "pages": [{"page": 12, "slots": [{"slot": 1, "block": {"id": "<same block id>", "version": 1}, "content": {"<field>": "<fixed content>"}}]}]}
+```
+Keep every page number, slot and block reference exactly as given, change only the content, and give each page all its slots. Answers go in order (each partner beside its word, word bank answers first, sort words group by group); Studio mixes them for print. For "Change X to Y" steps, each step changes the word made by the step before and X appears exactly once in it.
 
 ## Picture prompts
 

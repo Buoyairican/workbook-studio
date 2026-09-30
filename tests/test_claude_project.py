@@ -91,5 +91,5 @@ def test_planner_fill_code_templates_are_valid_json_for_every_form():
 
     codes = [json.loads(block) for block in
              re.findall(r"```json\n(.*?)\n```", INSTRUCTIONS.read_text(encoding="utf-8"), re.S)]
-    assert [code["studio"] for code in codes] == ["block", "format", "book"]
+    assert [code["studio"] for code in codes] == ["block", "format", "book", "pages"]
     assert "## Fill codes" in studio_guide()

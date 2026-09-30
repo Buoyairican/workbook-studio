@@ -252,6 +252,7 @@ def overview(service, project, query: str = "") -> dict:
         except StudioError:
             saved = None
         batches.append({"number": batch_number, "saved": saved is not None,
+                        "pages": [entry["page"] for entry in entries],
                         "first": book.printed(entries[0]["page"]),
                         "last": book.printed(entries[-1]["page"]),
                         "changes": len(book.history(batch_number))})

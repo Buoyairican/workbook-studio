@@ -78,3 +78,37 @@ def test_search_edit_and_a_new_pdf_that_replaces_the_old(tmp_path, monkeypatch):
     assert len(remaining) == 1 and remaining != old_build
     assert "bat - rat" in (builds / remaining[0] / "answers.md").read_text(encoding="utf-8")
     assert service.snapshot(book.project_id).latest_pdf is not None
+
+
+def test_fill_from_claude_opens_the_right_batch_and_fills_only_its_pages(tmp_path, monkeypatch):
+    root = tmp_path / "books"
+    service, book = book_kit.written_book(root, monkeypatch)
+    view = service.open_page_batch(book.project_id, 2)
+    pi, si, rhyme = next((pi, si, slot) for pi, page in enumerate(view["batch"]["pages"])
+                         for si, slot in enumerate(page["slots"])
+                         if slot["block"]["id"] == "rhyme-match")
+    page_entry = json.loads(json.dumps(view["batch"]["pages"][pi]))
+    page_entry["slots"][si]["content"]["left"][0] = "bat"
+    page_entry["slots"][si]["content"]["right"][0] = "rat"
+    code = "Here you go:\n```json\n" + json.dumps({"studio": "pages", "pages": [page_entry]}) + "\n```"
+
+    with running_app(root) as base, sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.goto(f"{base}/?project={book.project_id}", wait_until="networkidle")
+            page.locator("#edit-pages").wait_for()
+            page.locator(".edit-claude summary").click()
+            page.locator("#edit-claude-text").fill(code)
+            page.locator("#edit-claude-use").click()
+            page.locator("#page-editor").wait_for()
+            assert "Batch 2" in page.locator(".page-editor-head h4").inner_text()
+            assert page.locator(_field(pi, si, "left", 0)).input_value() == "bat"
+            assert page.locator(".edit-field.edit-changed").count() == 2
+            assert "are in batch 2" in page.locator("#edit-claude-status").inner_text()
+            page.locator("#edit-save").click()
+            page.locator(".edit-card .notice-info").wait_for()
+        finally:
+            browser.close()
+    saved = service.open_page_batch(book.project_id, 2)["batch"]["pages"][pi]["slots"][si]
+    assert saved["content"]["left"][0] == "bat" and saved["content"]["right"][0] == "rat"
