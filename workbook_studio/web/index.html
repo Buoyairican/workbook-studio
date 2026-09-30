@@ -61,8 +61,13 @@
   </dialog>
   <dialog id="fork-dialog" class="modal key-modal">
     <form id="fork-form">
-      <div class="modal-head"><div><span class="eyebrow">SAFE BOOK CHANGE</span><h2>Fork this workbook</h2><p>The existing book, its JSON, and its PDFs stay unchanged. The copy starts fresh with the selected book format.</p></div><button id="close-fork-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
-      <label class="field field-wide">New book category<select id="fork-category" required></select></label>
+      <div class="modal-head"><div><span class="eyebrow">SAFE BOOK CHANGE</span><h2>Fork this workbook</h2><p>The existing book, its pages and its PDFs stay unchanged. The copy uses the Book Format version you choose.</p></div><button id="close-fork-dialog" class="icon-button" type="button" aria-label="Close">×</button></div>
+      <label class="field field-wide">Book Format and version<select id="fork-category" required></select></label>
+      <fieldset class="fork-modes"><legend>What should the copy start with?</legend>
+        <label class="fork-mode"><input type="radio" name="fork_mode" value="keep" checked><span><strong>Keep this book's pages</strong><small>Copies the page plan, introduction, promises, title page and every written page, and checks them again with the new version. Use it to fix a block or the look of the format.</small></span></label>
+        <label class="fork-mode"><input type="radio" name="fork_mode" value="fresh"><span><strong>Start fresh with new pages</strong><small>Same title and details, but a new plan and new pages written for the new format.</small></span></label>
+      </fieldset>
+      <div id="fork-compare" class="fork-compare" aria-live="polite"></div>
       <div id="fork-error" class="notice notice-error hidden" role="alert"></div>
       <div class="modal-actions"><button id="cancel-fork-dialog" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Create protected copy</button></div>
     </form>

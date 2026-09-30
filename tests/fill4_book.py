@@ -37,7 +37,20 @@ def install(root: Path, monkeypatch) -> tuple[WorkbookService, dict]:
         package = (classic_package(block_id.removeprefix("classic-"))
                    if block_id.startswith("classic-") else starters[block_id])
         manager.publish_block_package(package)
-    blocks = {item["id"]: item for item in manager.catalog()["format_v2"]["blocks"]}
+    spec = format_spec(manager)
+    manager.publish_format_v2("quality-format", "Quality Format", spec)
+    service = WorkbookService(root)
+    category = next(item for item in service.registry.public_catalog()["categories"]
+                    if item["id"] == "quality-format")
+    return service, category
+
+
+def format_spec(manager, theme: dict | None = None) -> dict:
+    """The test format, built from the newest version of each test block."""
+    blocks = {}
+    for item in manager.catalog()["format_v2"]["blocks"]:
+        if item["id"] not in blocks or item["version"] > blocks[item["id"]]["version"]:
+            blocks[item["id"]] = item
     icons = sorted({(icon["id"], icon["version"]) for block_id in BLOCKS
                     for icon in (blocks[block_id].get("assets") or {}).get("icons", [])})
     ref = lambda item: {"id": item["id"], "version": item["version"]}
@@ -59,11 +72,9 @@ def install(root: Path, monkeypatch) -> tuple[WorkbookService, dict]:
         "theme": {"heading_color": "#18392b", "rule_color": "#374a41",
                   "accent_color": "#2b7155", "block_style": "card"},
     }
-    manager.publish_format_v2("quality-format", "Quality Format", spec)
-    service = WorkbookService(root)
-    category = next(item for item in service.registry.public_catalog()["categories"]
-                    if item["id"] == "quality-format")
-    return service, category
+    if theme:
+        spec["theme"] = {**spec["theme"], **theme}
+    return spec
 
 
 def new_book(service: WorkbookService, category: dict, pages: int = 18):

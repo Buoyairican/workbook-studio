@@ -602,6 +602,26 @@ class WorkbookService:
 
         return self.snapshot(target)
 
+    def fork_preview(self, project: str | Path, category_id: str,
+                     category_version: int) -> dict:
+        """What differs from the chosen format version, and whether pages can be kept."""
+        from .fork_carry import compare
+
+        return compare(self, project, category_id, category_version)
+
+    def fork_keeping_pages(self, project: str | Path, category_id: str,
+                           category_version: int) -> tuple[ProjectSnapshot, dict]:
+        """Fork, then carry plan, introduction and pages through the new version's checks."""
+        from .fork_carry import carry, compare
+
+        preview = compare(self, project, category_id, category_version)
+        if not preview.get("keep_possible"):
+            raise StudioError("cannot_keep_pages", "This book's pages cannot be kept with that "
+                              "format version.", details=(preview.get("reason", ""),))
+        created = self.fork_project(project, category_id, category_version)
+        report = carry(self, project, created.path)
+        return self.snapshot(created.path), report
+
     def fork_project(
         self, project: str | Path, category_id: str, category_version: int,
     ) -> ProjectSnapshot:

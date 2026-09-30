@@ -134,9 +134,9 @@ function renderProject() {
   const content = stages.find((stage) => stage.stage === 'content');
   const completed = stages.filter((stage) => stage.state === 'complete').length;
   const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified copy is saved on this PC. When you make a new PDF, it replaces this one once it passes every print check.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
-  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions">${project.managed ? '<button class="button" id="fork-book" type="button">Fork with another category</button>' : ''}<button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
+  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions">${project.managed ? '<button class="button" id="fork-book" type="button">Fork this book</button>' : ''}<button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
     <div class="summary-grid"><div class="summary-item"><span>Author</span><strong>${safe(project.author || '—')}</strong></div><div class="summary-item"><span>Generation</span><strong>${project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book'}</strong></div><div class="summary-item"><span>Stages done</span><strong>${completed} of ${stages.length}</strong></div><div class="summary-item"><span>Content batches</span><strong>${content?.completed || 0} of ${content?.total || 0}</strong></div></div>
-    ${activityCheckPanel(project)}${titlePanel(project)}${promisesPanel(project)}${pdf}${editPanel(project)}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
+    ${activityCheckPanel(project)}${carriedPanel(project)}${titlePanel(project)}${promisesPanel(project)}${pdf}${editPanel(project)}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
     <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>`;
   $('#refresh-project').addEventListener('click', () => openProject(project.id));
   $('#title-pdf-file')?.addEventListener('change', (event) => uploadTitlePdf(event.target.files?.[0]));
@@ -159,6 +159,16 @@ function renderProject() {
   renderSidebar();
 }
 
+function carriedPanel(project) {
+  const report = state.carried;
+  if (!project.managed || !report) return '';
+  const done = project.completed_batches || [];
+  const again = (report.write_again || []).filter((item) => !done.includes(item.batch));
+  if (!again.length && report.plan) return '';
+  const lines = !report.plan ? `<li class="promise-short">The page plan could not be kept: ${safe(report.plan_reason || '')}</li>` :
+    again.map((item) => `<li class="promise-short"><strong>Batch ${item.batch}</strong>: ${safe(item.reason)}</li>`).join('');
+  return `<section class="activity-check-card card carried-card"><span class="eyebrow">PAGES KEPT FROM “${safe(report.from)}”</span><h3>${again.length ? `${again.length} ${again.length === 1 ? 'batch needs' : 'batches need'} writing again` : 'Write the page plan again'}</h3><p>${(report.kept || []).length} ${(report.kept || []).length === 1 ? 'batch was' : 'batches were'} kept and checked with the new version. The new version refused these, so write them again in <strong>Fill the content pages</strong>:</p><ul class="promise-list">${lines}</ul></section>`;
+}
 function activityCheckPanel(project) {
   const problems = state.activityCheck || [];
   if (!project.managed || !problems.length) return '';
@@ -752,6 +762,7 @@ async function openProject(id) {
     catch { state.titlePdf = null; }
     try { state.promises = await api(`/api/projects/${encodeURIComponent(id)}/promises`); }
     catch { state.promises = null; }
+    try { state.carried = (await api(`/api/projects/${encodeURIComponent(id)}/carried`)).report; } catch { state.carried = null; }
     try { state.activityCheck = (await api(`/api/projects/${encodeURIComponent(id)}/activity-check`)).problems || []; }
     catch { state.activityCheck = []; }
     if (state.repair) state.openStage = 'build';
@@ -1830,13 +1841,51 @@ async function openLibrary() {
   else $('#main').innerHTML = '<div class="card library-loading">Opening the Studio Library…</div>';
   await loadLibrary();
 }
-function showForkForm() {
+async function showForkForm() {
   const categories = (state.definitions?.categories || []).filter((item) => item.id !== 'legacy-workbook');
   $('#fork-category').innerHTML = categories.map((item) => `<option value="${safe(definitionKey(item))}">${safe(item.label)} · v${item.version}</option>`).join('');
   const error = $('#fork-error'); error.classList.add('hidden');
   if (!categories.length) { error.textContent = 'Create and enable a Guided Library category first.'; error.classList.remove('hidden'); }
   $('#fork-form [type="submit"]').disabled = !categories.length;
+  let current = null;
+  try { current = await api(`/api/projects/${encodeURIComponent(state.current.id)}/format`); } catch {}
+  if (current?.id) {
+    // Offer the newest other version of the same format first.
+    const same = categories.filter((item) => item.id === current.id && item.version !== current.version)
+      .sort((a, b) => b.version - a.version)[0];
+    if (same) $('#fork-category').value = definitionKey(same);
+  }
   $('#fork-dialog').showModal();
+  loadForkCompare();
+}
+async function loadForkCompare() {
+  const box = $('#fork-compare'); if (!box || !state.current) return;
+  const [category_id, version] = $('#fork-category').value.split('@');
+  if (!category_id) { box.innerHTML = ''; return; }
+  box.innerHTML = '<p class="muted">Comparing the two versions…</p>';
+  try {
+    const query = `category_id=${encodeURIComponent(category_id)}&category_version=${encodeURIComponent(version)}`;
+    const result = await api(`/api/projects/${encodeURIComponent(state.current.id)}/fork-preview?${query}`);
+    if ($('#fork-category').value !== `${category_id}@${version}`) return;
+    state.forkPreview = result;
+    const list = (title, items, css='') => items.length ? `<div class="fork-compare-row ${css}"><strong>${safe(title)}</strong><span>${items.map((item) => safe(item)).join(', ')}</span></div>` : '';
+    const keep = document.querySelector('input[name="fork_mode"][value="keep"]');
+    if (!result.keep_supported) {
+      box.innerHTML = `<div class="notice notice-info">${safe(result.reason)}</div>`;
+    } else {
+      box.innerHTML = `<div class="fork-compare-card"><span class="eyebrow">WHAT CHANGES</span>
+        ${list('Same activities', result.same)}
+        ${list('Updated activities', result.updated.map((item) => `${item.label} (v${item.from} → v${item.to})`), 'fork-updated')}
+        ${list('Missing in the new version', result.removed, 'fork-removed')}
+        ${list('New activities you could use', result.added)}
+        ${list('Look and layout', result.look.length ? result.look : ['No changes'])}
+        <p class="${result.keep_possible ? 'promise-ok' : 'promise-short'}">${result.keep_possible ? '✓ This book\'s pages can be kept.' : `⚠ Pages cannot be kept: ${safe(result.reason)}`}</p></div>`;
+    }
+    if (keep) {
+      keep.disabled = !result.keep_possible;
+      if (!result.keep_possible) document.querySelector('input[name="fork_mode"][value="fresh"]').checked = true;
+    }
+  } catch (error) { box.innerHTML = `<div class="notice notice-error">${safe(error.message)}</div>`; }
 }
 
 
@@ -2246,15 +2295,22 @@ $('#fork-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!state.current?.id) return;
   const [category_id, version] = $('#fork-category').value.split('@');
+  const keep = document.querySelector('input[name="fork_mode"]:checked')?.value === 'keep';
   const button = $('#fork-form [type="submit"]'); button.disabled = true;
+  const label = button.textContent; if (keep) button.textContent = 'Copying and checking pages…';
   try {
     const project = await api(`/api/projects/${encodeURIComponent(state.current.id)}/fork`,
-      {method:'POST', body:JSON.stringify({category_id, category_version:Number(version)})});
+      {method:'POST', body:JSON.stringify({category_id, category_version:Number(version), keep_content:keep})});
     $('#fork-dialog').close(); await refreshProjects(project.id); await openProject(project.id);
-    toast('Protected copy created. Plan and fill its pages for the new category.');
+    if (!keep) toast('Protected copy created. Plan and fill its pages for the new format.');
+    else {
+      const again = project.carried?.write_again || [];
+      toast(again.length ? `Copy created. ${again.length} ${again.length === 1 ? 'batch needs' : 'batches need'} writing again; see the card at the top.` : 'Copy created with all pages. Make the PDF when you are ready.');
+    }
   } catch (error) { const box = $('#fork-error'); box.textContent = error.message; box.classList.remove('hidden'); }
-  finally { button.disabled = false; }
+  finally { button.disabled = false; button.textContent = label; }
 });
+$('#fork-category').addEventListener('change', loadForkCompare);
 $('#quit-studio').addEventListener('click', async () => {
   if (state.generationJob && !confirm('An automatic run is still active. Quit Studio now? Accepted steps are saved, but the current request may be interrupted.')) return;
   try { await api('/api/quit', {method:'POST'}); } catch {}
