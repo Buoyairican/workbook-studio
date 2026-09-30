@@ -141,7 +141,7 @@ function editFields(value, original, schema, path, label, hidden=[], choice=null
       .map((key) => choice && key === choice.index && Array.isArray(value[choice.choices]) && Number.isInteger(value[key])
         ? choiceSelect(value[key], original?.[key], value[choice.choices], [...path, key], [...path, choice.choices])
         : editFields(value[key], original?.[key], schema?.properties?.[key], [...path, key], humanKey(key))).join('');
-    return label ? `<div class="edit-group"><span class="edit-label">${safe(label)}</span>${inner}</div>` : inner;
+    return label ? `<div class="edit-group"><span class="edit-label">${safe(label)}</span><div class="edit-group-fields">${inner}</div></div>` : inner;
   }
   if (value === null || value === undefined) return '';
   const pathText = safe(JSON.stringify(path));
@@ -173,7 +173,7 @@ function editorHtml() {
       const path = Array.isArray(entry.slots) ? ['pages', pageIndex, 'slots', slotIndex, 'content'] : ['pages', pageIndex, 'content'];
       const before = Array.isArray(original.slots) ? original.slots[slotIndex] : original;
       const focused = pageEdit.focus && pageEdit.focus.page === page.page && (pageEdit.focus.slot === null || pageEdit.focus.slot === info.slot);
-      return `<fieldset class="edit-slot ${focused ? 'edit-focus' : ''}" ${info.locked ? 'disabled' : ''}><legend>${safe(info.label)}</legend>${info.note ? `<p class="edit-note">${safe(info.note)}</p>` : ''}<div class="edit-fields">${editFields(item.content, before?.content, view.schemas?.[info.block], path, '', info.studio_fields || [], info.choice)}</div></fieldset>`;
+      return `<fieldset class="edit-slot ${focused ? 'edit-focus' : ''}" ${info.locked ? 'disabled' : ''}><legend><span>${safe(info.label)}</span><button class="edit-block-link" type="button" data-fix-block="${safe(info.block)}" data-fix-version="${safe(String(item.block?.version ?? ''))}" title="Open this block in Studio Library as a new version">Fix this block ↗</button></legend>${info.note ? `<p class="edit-note">${safe(info.note)}</p>` : ''}<div class="edit-fields">${editFields(item.content, before?.content, view.schemas?.[info.block], path, '', info.studio_fields || [], info.choice)}</div></fieldset>`;
     }).join('');
     const changed = JSON.stringify(entry) !== JSON.stringify(original);
     return `<details class="edit-page ${changed ? 'has-changes' : ''}" id="edit-page-${page.page}" data-page="${page.page}" ${pageEdit.openPages.has(page.page) ? 'open' : ''}><summary class="edit-page-head"><strong>PDF page ${page.printed}</strong>${page.title ? `<span>${safe(page.title)}</span>` : ''}<small>${safe(page.slots.map((slot) => slot.label).join(' · '))}</small><em class="edit-page-changed">changed</em></summary><div class="edit-page-body">${slots}</div></details>`;
@@ -422,6 +422,8 @@ function bindEditPanel() {
     element.addEventListener(element.tagName === 'SELECT' || element.type === 'checkbox' ? 'change' : 'input', () => onEditInput(element));
   });
   $('#edit-close')?.addEventListener('click', closeEditBatch);
+  editor.querySelectorAll('[data-fix-block]').forEach((button) => button.addEventListener('click', () =>
+    openBlockInLibrary(button.dataset.fixBlock, Number(button.dataset.fixVersion) || null)));
   editor.querySelectorAll('details.edit-page').forEach((details) => details.addEventListener('toggle', () => {
     const number = Number(details.dataset.page);
     if (details.open) pageEdit.openPages.add(number); else pageEdit.openPages.delete(number);

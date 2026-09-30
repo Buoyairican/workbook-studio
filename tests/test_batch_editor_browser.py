@@ -112,3 +112,40 @@ def test_fill_from_claude_opens_the_right_batch_and_fills_only_its_pages(tmp_pat
             browser.close()
     saved = service.open_page_batch(book.project_id, 2)["batch"]["pages"][pi]["slots"][si]
     assert saved["content"]["left"][0] == "bat" and saved["content"]["right"][0] == "rat"
+
+
+def test_compact_fields_and_fix_this_block_opens_a_new_version(tmp_path, monkeypatch):
+    root = tmp_path / "books"
+    service, book = book_kit.written_book(root, monkeypatch)
+    with running_app(root) as base, sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1100, "height": 900})
+            page.goto(f"{base}/?project={book.project_id}", wait_until="networkidle")
+            page.locator("#edit-pages").wait_for()
+            page.locator(".edit-batches [data-edit-batch='2']").click()
+            page.locator("#page-editor").wait_for()
+            page.locator("#edit-toggle-all").click()
+            # Fields inside a group (e.g. one choice) are one line tall, not stretched.
+            heights = page.evaluate("""() => {
+                const schema = {properties:{choices:{items:{properties:{picture:{enum:['bus','bug']}}}}}};
+                const value = {choices:[{label:'A', picture:'bus'}, {label:'B', picture:'bug'}]};
+                const box = document.createElement('div');
+                box.className = 'edit-fields';
+                box.innerHTML = editFields(value, value, schema, ['x'], '');
+                document.querySelector('#page-editor .edit-slot').appendChild(box);
+                return [...box.querySelectorAll('.edit-group-fields > .edit-field')]
+                  .map((item) => item.getBoundingClientRect().height);
+            }""")
+            assert heights and max(heights) < 80
+
+            button = page.locator("#page-editor [data-fix-block]").first
+            block = button.get_attribute("data-fix-block")
+            button.click()
+            page.locator("#library-form").wait_for()
+            notice = page.locator("#library-notice").inner_text()
+            assert "Editing a new version of" in notice and "Fork this book" in notice
+            assert page.locator("[data-library-tab='blocks']").get_attribute("aria-selected") == "true"
+            assert block
+        finally:
+            browser.close()
