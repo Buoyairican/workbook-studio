@@ -83,3 +83,8 @@
 .work-step .editor-label{margin:14px 0 6px}.work-step .prompt-box{min-height:0;height:150px}.work-step .answer-box{min-height:0;height:250px;margin-top:12px}.work-step .notice{margin-top:12px;white-space:pre-line}
 .settings-heading{margin-top:30px}.settings-heading h2{font-size:22px}
 @media (max-width:1000px){.work-grid{grid-template-columns:1fr}.book-head{flex-direction:column}}
+/* Library: compact header, list kept in view, folded extras, numbered steps */
+.library-head{margin-bottom:18px}.library-grid{grid-template-columns:minmax(260px,.75fr) minmax(380px,1.25fr)}.library-list{position:sticky;top:12px}
+.library-fold>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.library-fold>summary::-webkit-details-marker{display:none}.library-fold>summary::before{content:'›';color:var(--green);font-weight:800;transition:transform .15s}.library-fold[open]>summary::before{transform:rotate(90deg)}.library-fold>summary h3{display:inline;margin:0}.library-fold>summary small{color:var(--muted);font-size:12px}.library-fold[open]>summary{margin-bottom:8px}
+.lab-step{border-top:1px solid #cfe0d4;margin-top:16px;padding-top:14px}.lab-step:first-of-type{border-top:0;margin-top:10px;padding-top:0}.lab-step .work-step-head{margin-bottom:10px}.lab-step .form-grid{margin-top:8px}.block-lab-output .code-area{min-height:0}.block-lab-import textarea.code-area{min-height:150px}
+@media (max-width:1000px){.library-list{position:static}}
