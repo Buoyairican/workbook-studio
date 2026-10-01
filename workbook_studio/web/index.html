@@ -18,6 +18,7 @@
       <button id="new-book" class="button button-primary button-wide" type="button">+ New workbook</button>
       <button id="open-library" class="button button-wide library-nav" type="button">◇ Studio Library</button>
       <div class="side-heading">Your books <span id="book-count">0</span></div>
+      <label class="side-search hidden" id="project-search-box"><span class="visually-hidden">Search your books</span><input id="project-search" type="search" placeholder="Search your books…" autocomplete="off"></label>
       <nav id="project-list" aria-label="Your workbooks"></nav>
       <div class="sidebar-foot"><span class="local-dot"></span> Private to this PC<br><small>Books are saved as you finish each step.</small><button id="quit-studio" class="quit-button" type="button">Quit Studio</button></div>
     </aside>
@@ -41,7 +42,7 @@
       <section class="form-step">
         <div class="work-step-head"><span class="work-num">2</span><strong>Format</strong></div>
         <div class="form-grid">
-          <label class="field">Book format<select name="category_id" id="category-select"><option value="legacy-workbook@1">Classic activity workbook</option></select></label>
+          <label class="field">Book format<select name="category_id" id="category-select"><option value="legacy-workbook@1">Classic activity workbook</option></select><small id="category-version-note"></small></label>
           <label class="field">Look<select name="style_id" id="style-select"><option value="legacy-monochrome-comic-neue@1">Classic monochrome · Comic Neue</option></select></label>
           <div class="field-wide form-note" id="category-description">The original workbook format, with its established page layout and block types.</div>
           <div id="category-extra-fields" class="form-grid field-wide"></div>
