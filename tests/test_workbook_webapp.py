@@ -401,3 +401,31 @@ def test_api_key_and_generation_use_secured_local_routes(tmp_path):
         assert secret not in (root / "API_Book" / "meta.json").read_text(
             encoding="utf-8"
         )
+
+
+def test_an_unexpected_build_crash_shows_its_cause_and_keeps_the_trace(tmp_path, monkeypatch):
+    from workbook_studio.service import WorkbookService
+
+    def crash(self, project, progress=None):
+        raise PermissionError("[WinError 32] The file is being used by another process: 'book.pdf'")
+
+    monkeypatch.setattr(WorkbookService, "validate_build", lambda self, project: None)
+    monkeypatch.setattr(WorkbookService, "build_pdf", crash)
+    root = tmp_path / "books"
+    with running_app(root) as base:
+        token = request(base, "/api/session")[1]["token"]
+        values = {"niche": "number sense", "title": "Crash Book", "author": "A. Author",
+                  "audience": "ages 7-9", "pages": 24, "year": 2026}
+        request(base, "/api/projects", method="POST", data=values, token=token)
+        job_id = request(base, "/api/projects/Crash_Book/build", method="POST", token=token)[1]["job_id"]
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            job = request(base, f"/api/jobs/{job_id}")[1]
+            if job["state"] == "error":
+                break
+            time.sleep(0.025)
+    assert job["message"] == "The build stopped unexpectedly."
+    details = "\n".join(job["error"]["details"])
+    assert "PermissionError" in details and "WinError 32" in details and "last-error.txt" in details
+    log = (root / "Crash_Book" / "out" / "last-error.txt").read_text(encoding="utf-8")
+    assert "Traceback" in log and "PermissionError" in log

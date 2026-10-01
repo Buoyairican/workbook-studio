@@ -107,6 +107,32 @@ def _snapshot_data(project: ProjectSnapshot) -> dict:
     }
 
 
+def _unexpected_error(service, project_id: str, what: str, stage) -> dict:
+    """Describe a crash Studio did not foresee, and keep its full trace.
+
+    The short cause is shown to the user; the whole traceback goes to the
+    Studio window and to ``out/last-error.txt`` in the book's folder, so it
+    can be sent for a fix instead of a bare "stopped unexpectedly".
+    """
+    import traceback
+
+    kind, exc = sys.exc_info()[:2]
+    trace = traceback.format_exc()
+    cause = f"{kind.__name__}: {exc}".strip().rstrip(":") if kind else "unknown error"
+    print(f"\n[Studio] {what} stopped unexpectedly for {project_id}:\n{trace}", file=sys.stderr, flush=True)
+    details = [f"Cause: {cause[:400]}"]
+    try:
+        log = service.resolve_project(project_id) / "out" / "last-error.txt"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"{datetime.now(timezone.utc).isoformat()} {what}\n{trace}", encoding="utf-8")
+        details.append(f"Full details were saved to {log}. Send that file to Claude to get it fixed.")
+    except Exception:
+        details.append("Copy this message to Claude to get it fixed.")
+    message = f"The {what.lower()} stopped unexpectedly."
+    return {"message": message, "error": {"code": "unexpected_error", "message": message,
+                                          "details": details, "stage": stage}}
+
+
 def _created_at(path: Path) -> str:
     """When a book was made, so the sidebar can list the newest first."""
     meta = path / "meta.json"
@@ -937,13 +963,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                     jobs[job_id].update(state="error", error=exc.as_dict(),
                                         message=exc.message)
             except Exception:
+                failure = _unexpected_error(service, project_id, "Build", "build")
                 with job_lock:
-                    jobs[job_id].update(
-                        state="error", message="The build stopped unexpectedly.",
-                        error={"code": "unexpected_error",
-                               "message": "The build stopped unexpectedly.",
-                               "details": [], "stage": "build"},
-                    )
+                    jobs[job_id].update(state="error", **failure)
 
         executor.submit(work)
         return {"job_id": job_id}
@@ -1014,13 +1036,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                         error=exc.as_dict(), message=exc.message,
                     )
             except Exception:
+                failure = _unexpected_error(service, project_id, "Generation", None)
                 with job_lock:
-                    jobs[job_id].update(
-                        state="error", message="Generation stopped unexpectedly.",
-                        error={"code": "unexpected_error",
-                               "message": "Generation stopped unexpectedly.",
-                               "details": [], "stage": None},
-                    )
+                    jobs[job_id].update(state="error", **failure)
             finally:
                 with job_lock:
                     cancellations.pop(job_id, None)
