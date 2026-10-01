@@ -2376,7 +2376,7 @@ $('#book-form').addEventListener('submit', async (event) => {
       try { await api(`/api/projects/${encodeURIComponent(project.id)}/promises`, {method:'POST', body:JSON.stringify({text:promisesText})}); }
       catch (error) { promisesProblem = error.message; }
     }
-    $('#new-dialog').close(); form.reset(); form.elements.namedItem('year').value = new Date().getFullYear();
+    $('#new-dialog').close(); form.reset(); form.elements.namedItem('year').value = new Date().getFullYear(); $('#promises-fold').open = false;
     renderCategoryFields();
     $('#generation-help').textContent = 'No API key is needed for copy & paste.';
     await refreshProjects(project.id); await openProject(project.id);
