@@ -52,8 +52,14 @@ def test_keeping_pages_carries_everything_through_the_new_checks(book_and_new_ve
     # The same words, the same answers, now on the new version.
     old = service.open_page_batch(book.project_id, 1)["batch"]["pages"]
     new = service.open_page_batch(snapshot.project_id, 1)["batch"]["pages"]
-    words = lambda pages: [[{k: v for k, v in slot["content"].items() if k != "key"}
-                             for slot in page["slots"]] for page in pages]   # code keys are Studio's
+    def same(content):
+        # Code keys and the printed order of choices are Studio's own, seeded per book.
+        content = {k: v for k, v in content.items() if k != "key"}
+        if isinstance(content.get("choices"), list) and isinstance(content.get("answer"), int):
+            content["answer"] = content["choices"][content["answer"]]
+            content["choices"] = sorted(content["choices"])
+        return content
+    words = lambda pages: [[same(slot["content"]) for slot in page["slots"]] for page in pages]
     assert words(old) == words(new)
     service.validate_build(snapshot.project_id)        # ready to make the PDF
 
@@ -108,8 +114,8 @@ def test_the_fork_box_offers_both_choices_and_keeps_pages(book_and_new_version):
             page.locator("#fork-dialog").screenshot(path="/tmp/claude-0/-home-user-workbook-studio/a662296b-33e4-5bf1-b780-a2c276c77455/scratchpad/fork-dialog.png")
             page.locator('#fork-form button[type="submit"]').click()
             page.locator("#fork-dialog:not([open])").wait_for(state="attached")
-            page.wait_for_function("document.querySelector('h1').textContent.includes('new version')")
+            page.wait_for_function("document.querySelector('h1').textContent.includes('— V2')")
         finally:
             browser.close()
-    forked = [item for item in service.list_projects() if "new version" in item.title]
+    forked = [item for item in service.list_projects() if item.title.endswith("— V2")]
     assert forked and forked[0].completed_batches == (1, 2, 3)

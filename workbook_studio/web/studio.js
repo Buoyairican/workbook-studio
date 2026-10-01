@@ -1,4 +1,5 @@
 const state = {
+  versionGroups: {}, versionPick: {},
   token: '', projects: [], current: null, openStage: null, batch: 1, job: null,
   generationJob: null, generationPolling: false, generationProgress: null,
   generationNotice: '', keyConfigured: null, keyStatusError: '', definitions: null,
@@ -1332,6 +1333,62 @@ function libraryEditor() {
   if (formatV2Catalog()) return formatV2WizardEditor();
   return `<section class="card library-editor"><span class="eyebrow">BOOK FORMAT BUILDER</span><h2>Book formats are unavailable</h2><p>Refresh the Library to load the current Book Format builder.</p></section>`;
 }
+// The Library shows one card per item: its newest version, or the version
+// picked from the card's version menu (right-click or the "versions" badge).
+const REMOVE_ATTR = {formats:'data-format-v2-remove', pictures:'data-picture-remove', icons:'data-library-remove', blocks:'data-library-remove'};
+function versionRef(item) { const ref = recordRef(item); return ref ? ref : {id:item.id, version:Number(item.version)}; }
+function newestPerItem(kind, records) {
+  const groups = new Map();
+  for (const item of records || []) {
+    const ref = versionRef(item);
+    if (!groups.has(ref.id)) groups.set(ref.id, []);
+    groups.get(ref.id).push(item);
+  }
+  state.versionGroups[kind] = groups;
+  return [...groups.entries()].map(([id, versions]) => {
+    versions.sort((a, b) => versionRef(b).version - versionRef(a).version);
+    const picked = state.versionPick[`${kind}:${id}`];
+    return versions.find((item) => versionRef(item).version === picked) || versions[0];
+  });
+}
+function versionBadge(kind, item) {
+  const ref = versionRef(item), versions = state.versionGroups[kind]?.get(ref.id) || [];
+  if (versions.length < 2) return '';
+  const newest = versionRef(versions[0]).version;
+  const older = ref.version !== newest ? ` <span class="older-version">older · newest is v${newest}</span>` : '';
+  return ` <button type="button" class="versions-badge" data-version-menu="${safe(kind)}|${safe(ref.id)}" title="Right-click the card to see every version">${versions.length} versions ▾</button>${older}`;
+}
+function versionMenuAttr(kind, item) {
+  return (state.versionGroups[kind]?.get(versionRef(item).id) || []).length > 1 ? ` data-version-card="${safe(kind)}|${safe(versionRef(item).id)}"` : '';
+}
+function closeVersionMenu() { $('#library-version-menu')?.remove(); }
+function showVersionMenu(kind, id, x, y) {
+  closeVersionMenu();
+  const versions = state.versionGroups[kind]?.get(id) || [];
+  if (versions.length < 2) return false;
+  const shown = state.versionPick[`${kind}:${id}`] ?? versionRef(versions[0]).version;
+  const menu = document.createElement('div');
+  menu.id = 'library-version-menu'; menu.className = 'version-menu version-menu-fixed'; menu.setAttribute('role', 'menu');
+  menu.innerHTML = `<strong>${safe(recordLabel(versions[0]))}</strong>${versions.map((item, index) => {
+    const version = versionRef(item).version;
+    return `<div class="version-row ${version === shown ? 'active' : ''}"><button type="button" role="menuitem" data-pick-version="${version}">v${version}${index === 0 ? ' · newest' : ''}</button><button type="button" class="version-delete" data-delete-version="${version}" title="Delete v${version}" aria-label="Delete v${version}">Delete</button></div>`;
+  }).join('')}`;
+  document.body.append(menu);
+  menu.style.left = `${Math.min(x, innerWidth - menu.offsetWidth - 8)}px`;
+  menu.style.top = `${Math.min(y, innerHeight - menu.offsetHeight - 8)}px`;
+  menu.querySelectorAll('[data-pick-version]').forEach((button) => button.addEventListener('click', () => {
+    state.versionPick[`${kind}:${id}`] = Number(button.dataset.pickVersion); closeVersionMenu(); renderLibrary();
+  }));
+  menu.querySelectorAll('[data-delete-version]').forEach((button) => button.addEventListener('click', () => {
+    // Show that version's card, then use its own Remove button (same checks and confirmation).
+    state.versionPick[`${kind}:${id}`] = Number(button.dataset.deleteVersion); closeVersionMenu(); renderLibrary();
+    document.querySelector(`[${REMOVE_ATTR[kind]}="${CSS.escape(id)}@${button.dataset.deleteVersion}"]`)?.click();
+  }));
+  return true;
+}
+document.addEventListener('click', (event) => { if (!event.target.closest('#library-version-menu, [data-version-menu]')) closeVersionMenu(); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeVersionMenu(); });
+window.addEventListener('scroll', closeVersionMenu);
 function renderLibrary() {
   if (!state.libraryOpen) return;
   const labels = {icons:'Images', blocks:'Blocks', categories:'Book Formats'};
@@ -1340,12 +1397,13 @@ function renderLibrary() {
   const storedItems = state.library?.[itemKind] || [];
   const items = kind === 'blocks' ? storedItems.filter((item) => item.spec?.schema_version === 2) : kind === 'categories' ? [] : storedItems;
   const v2Formats = kind === 'categories' ? (formatV2Catalog()?.formats || []) : [];
-  const v2List = v2Formats.length ? `<div class="format-list-section"><span class="eyebrow">BOOK FORMATS</span>${v2Formats.map((item) => {
+  const shownFormats = newestPerItem('formats', v2Formats), shownItems = newestPerItem(itemKind, items);
+  const v2List = v2Formats.length ? `<div class="format-list-section"><span class="eyebrow">BOOK FORMATS</span>${shownFormats.map((item) => {
     const ref = recordRef(item);
     const status = item.active ? 'Tested and active' : item.enabled ? 'Needs retest' : 'Disabled';
     const toggle = item.active ? 'Disable' : item.enabled ? 'Retest & activate' : 'Test & enable';
     const [attention, badge] = itemAttention('formats', item);
-    return `<article class="library-item ${attention}" data-search="${safe(searchText(recordLabel(item), ref?.id, item.spec?.description || item.description))}"><div><strong>${safe(recordLabel(item))} <span class="library-version">v${ref?.version || '?'}</span>${attentionBadge(badge)}</strong><small>${safe(ref?.id)} · ${status}</small><p>${safe(item.spec?.description || item.description || 'Versioned Book Format')}</p></div><div class="button-row"><button class="button button-small" type="button" data-format-v2-clone="${safe(refKeyValue(item))}">Create new version</button><button class="button button-small" type="button" data-format-v2-enable="${safe(refKeyValue(item))}" data-task-key="format-enable:${safe(refKeyValue(item))}">${toggle}</button><button class="button button-small button-danger" type="button" data-format-v2-remove="${safe(refKeyValue(item))}">Remove</button></div></article>`;
+    return `<article class="library-item ${attention}"${versionMenuAttr('formats', item)} data-search="${safe(searchText(recordLabel(item), ref?.id, item.spec?.description || item.description))}"><div><strong>${safe(recordLabel(item))} <span class="library-version">v${ref?.version || '?'}</span>${versionBadge('formats', item)}${attentionBadge(badge)}</strong><small>${safe(ref?.id)} · ${status}</small><p>${safe(item.spec?.description || item.description || 'Versioned Book Format')}</p></div><div class="button-row"><button class="button button-small" type="button" data-format-v2-clone="${safe(refKeyValue(item))}">Create new version</button><button class="button button-small" type="button" data-format-v2-enable="${safe(refKeyValue(item))}" data-task-key="format-enable:${safe(refKeyValue(item))}">${toggle}</button><button class="button button-small button-danger" type="button" data-format-v2-remove="${safe(refKeyValue(item))}">Remove</button></div></article>`;
   }).join('')}</div>` : '';
   const showingPictures = itemKind === 'pictures';
   const imageTabs = kind === 'icons' ? `<div class="image-kind-tabs" role="tablist" aria-label="Image types"><button type="button" class="button ${showingPictures ? '' : 'active'}" data-image-tab="icons" role="tab" aria-selected="${!showingPictures}">Icons</button><button type="button" class="button ${showingPictures ? 'active' : ''}" data-image-tab="pictures" role="tab" aria-selected="${showingPictures}">Pictures</button></div>` : '';
@@ -1353,7 +1411,7 @@ function renderLibrary() {
   const emptyMessage = showingPictures ? 'No uploaded pictures yet. Add transparent PNG artwork for objects such as cats, hats, or books.' : kind === 'icons' ? 'No uploaded icons yet. The built-in Lucide icons are still available.' : 'Nothing here yet. Use the designer to add your first item.';
   const sectionLabel = showingPictures ? 'Pictures' : kind === 'icons' ? 'Icons' : labels[kind];
   const editor = showingPictures ? `<section class="card library-editor"><span class="eyebrow">PICTURE LIBRARY</span><h2>Add workbook pictures</h2><p>Pictures are normalized, versioned, and checked before blocks can use them.</p>${bulkPictureEditor()}</section>` : libraryEditor();
-  $('#main').innerHTML = `<div class="book-head library-head"><div class="book-head-copy"><span class="eyebrow">STUDIO LIBRARY</span><h1>Studio Library</h1><p class="book-meta">Icons, pictures, blocks and Book Formats. New versions never change books you already made.</p></div><div class="hero-actions"><button class="button button-small" id="library-refresh" type="button">↻ Refresh</button><button class="button button-small" id="claude-export" type="button" title="Save your blocks, pictures and formats for a Claude Project that plans a niche's Book Format">✦ Export for Claude Project</button></div></div><div id="claude-export-result" class="notice notice-success claude-export-result ${state.claudeExport ? '' : 'hidden'}" role="status">${state.claudeExport ? claudeExportMessage(state.claudeExport) : ''}</div><div class="library-tabs" role="tablist" aria-label="Library items">${Object.entries(labels).map(([key,label]) => `<button type="button" class="button ${key === kind ? 'active' : ''}" data-library-tab="${key}" role="tab" aria-selected="${key === kind}">${label}</button>`).join('')}</div>${imageTabs}<div id="library-activity" class="activity-panel hidden" role="status"></div><div id="library-error" class="notice notice-error ${state.libraryError || state.libraryDiagnostics ? '' : 'hidden'}" role="alert">${safe([state.libraryError, state.libraryDiagnostics].filter(Boolean).join('\n'))}</div><div id="library-notice" class="notice notice-success ${state.libraryNotice ? '' : 'hidden'}" role="status">${safe(state.libraryNotice)}</div><div class="library-grid"><section class="card library-list"><h2>${sectionLabel}</h2>${searchBox('library-search', `Search ${showingPictures ? 'pictures' : kind === 'icons' ? 'icons (yours and built-in)' : kind === 'blocks' ? 'blocks' : 'formats'} by name or keyword…`, state.librarySearch[itemKind] || '')}<p>${showingPictures ? 'Disabling hides a picture from new blocks and formats. Existing books keep their exact pinned picture.' : kind === 'categories' ? 'Only tested formats appear when creating a new book. Existing books keep their pinned versions.' : 'Disabling hides a version from new designs; it does not damage books already using it.'}</p>${retestAllButton(kind, showingPictures, items, v2Formats)}${items.length && BULK_NAMES[itemKind] ? bulkBar(itemKind) : ''}<div class="library-scroll">${v2List}${items.length ? items.map((item) => `<article class="library-item ${showingPictures ? 'picture-library-item' : ''} ${itemAttention(itemKind,item)[0]}" data-search="${safe(searchText(item.label, item.id, item.spec?.keywords || [], item.spec?.content_prompt || '', item.spec?.size ? item.spec.size.replaceAll('_',' ') : ''))}">${showingPictures ? selectBox('pictures', item) : ''}${showingPictures ? `<img class="picture-thumb" src="${safe(picturePreviewUrl(item))}" alt="Preview of ${safe(item.label)}" loading="lazy" decoding="async">` : ''}<div>${!showingPictures && BULK_NAMES[kind] ? selectBox(kind, item) : ''}<strong>${safe(item.label)} <span class="library-version">v${item.version}</span>${attentionBadge(itemAttention(itemKind,item)[1])}</strong><small>${safe(item.id)} · ${showingPictures ? (item.active === false || item.enabled === false ? 'Disabled for new designs' : 'Available for new designs') : item.spec?.schema_version === 2 ? (item.available_for_formats === false ? 'Needs a new print test after Studio was updated' : `Ready for Book Formats${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}`) : item.active ? 'Active' : item.enabled ? 'Needs retest' : 'Disabled'}</small><p>${safe(libraryRecordDescription(itemKind,item))}</p>${showingPictures ? pictureItemActions(item) : ''}</div>${showingPictures ? '' : `<div class="button-row">${libraryItemActions(kind,item)}</div>`}</article>`).join('') : v2Formats.length ? '' : `<p class="muted">${emptyMessage}</p>`}${builtIn}</div></section>${editor}</div>`;
+  $('#main').innerHTML = `<div class="book-head library-head"><div class="book-head-copy"><span class="eyebrow">STUDIO LIBRARY</span><h1>Studio Library</h1><p class="book-meta">Icons, pictures, blocks and Book Formats. New versions never change books you already made.</p></div><div class="hero-actions"><button class="button button-small" id="library-refresh" type="button">↻ Refresh</button><button class="button button-small" id="claude-export" type="button" title="Save your blocks, pictures and formats for a Claude Project that plans a niche's Book Format">✦ Export for Claude Project</button></div></div><div id="claude-export-result" class="notice notice-success claude-export-result ${state.claudeExport ? '' : 'hidden'}" role="status">${state.claudeExport ? claudeExportMessage(state.claudeExport) : ''}</div><div class="library-tabs" role="tablist" aria-label="Library items">${Object.entries(labels).map(([key,label]) => `<button type="button" class="button ${key === kind ? 'active' : ''}" data-library-tab="${key}" role="tab" aria-selected="${key === kind}">${label}</button>`).join('')}</div>${imageTabs}<div id="library-activity" class="activity-panel hidden" role="status"></div><div id="library-error" class="notice notice-error ${state.libraryError || state.libraryDiagnostics ? '' : 'hidden'}" role="alert">${safe([state.libraryError, state.libraryDiagnostics].filter(Boolean).join('\n'))}</div><div id="library-notice" class="notice notice-success ${state.libraryNotice ? '' : 'hidden'}" role="status">${safe(state.libraryNotice)}</div><div class="library-grid"><section class="card library-list"><h2>${sectionLabel}</h2>${searchBox('library-search', `Search ${showingPictures ? 'pictures' : kind === 'icons' ? 'icons (yours and built-in)' : kind === 'blocks' ? 'blocks' : 'formats'} by name or keyword…`, state.librarySearch[itemKind] || '')}<p>${showingPictures ? 'Disabling hides a picture from new blocks and formats. Existing books keep their exact pinned picture.' : kind === 'categories' ? 'Only tested formats appear when creating a new book. Existing books keep their pinned versions.' : 'Disabling hides a version from new designs; it does not damage books already using it.'}</p>${retestAllButton(kind, showingPictures, items, v2Formats)}${items.length && BULK_NAMES[itemKind] ? bulkBar(itemKind) : ''}<div class="library-scroll">${v2List}${items.length ? shownItems.map((item) => `<article class="library-item ${showingPictures ? 'picture-library-item' : ''} ${itemAttention(itemKind,item)[0]}"${versionMenuAttr(itemKind, item)} data-search="${safe(searchText(item.label, item.id, item.spec?.keywords || [], item.spec?.content_prompt || '', item.spec?.size ? item.spec.size.replaceAll('_',' ') : ''))}">${showingPictures ? selectBox('pictures', item) : ''}${showingPictures ? `<img class="picture-thumb" src="${safe(picturePreviewUrl(item))}" alt="Preview of ${safe(item.label)}" loading="lazy" decoding="async">` : ''}<div>${!showingPictures && BULK_NAMES[kind] ? selectBox(kind, item) : ''}<strong>${safe(item.label)} <span class="library-version">v${item.version}</span>${versionBadge(itemKind, item)}${attentionBadge(itemAttention(itemKind,item)[1])}</strong><small>${safe(item.id)} · ${showingPictures ? (item.active === false || item.enabled === false ? 'Disabled for new designs' : 'Available for new designs') : item.spec?.schema_version === 2 ? (item.available_for_formats === false ? 'Needs a new print test after Studio was updated' : `Ready for Book Formats${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}`) : item.active ? 'Active' : item.enabled ? 'Needs retest' : 'Disabled'}</small><p>${safe(libraryRecordDescription(itemKind,item))}</p>${showingPictures ? pictureItemActions(item) : ''}</div>${showingPictures ? '' : `<div class="button-row">${libraryItemActions(kind,item)}</div>`}</article>`).join('') : v2Formats.length ? '' : `<p class="muted">${emptyMessage}</p>`}${builtIn}</div></section>${editor}</div>`;
   renderSidebar();
   remember(libraryView());
   if (placeInlineMessage() && state.inlineError?.kind === 'success') $('#library-notice')?.classList.add('hidden');
@@ -1361,6 +1419,16 @@ function renderLibrary() {
   bindChoiceSearches();
   $('#library-search')?.addEventListener('input', (event) => { state.librarySearch[itemKind] = event.target.value; applyLibrarySearch(); });
   applyLibrarySearch();
+  closeVersionMenu();
+  document.querySelectorAll('[data-version-card]').forEach((card) => card.addEventListener('contextmenu', (event) => {
+    if (event.target.closest('input, textarea')) return;
+    const [kind, id] = card.dataset.versionCard.split('|');
+    if (showVersionMenu(kind, id, event.clientX, event.clientY)) event.preventDefault();
+  }));
+  document.querySelectorAll('[data-version-menu]').forEach((button) => button.addEventListener('click', (event) => {
+    const [kind, id] = button.dataset.versionMenu.split('|'), rect = button.getBoundingClientRect();
+    if ($('#library-version-menu')) closeVersionMenu(); else showVersionMenu(kind, id, rect.left, rect.bottom + 4);
+  }));
   $('#format-v2-exit')?.addEventListener('click', () => {
     if (state.formatV2Wizard.step > 1 && !confirm('Leave this Book Format? The choices you made here are not saved. Your saved formats are not changed.')) return;
     leaveLibraryEditor(); renderLibrary();

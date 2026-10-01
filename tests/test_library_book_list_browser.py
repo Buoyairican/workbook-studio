@@ -73,3 +73,41 @@ def test_new_book_picks_the_newest_format_and_lists_books_newest_first(tmp_path,
             assert "newest is v2" in page.locator("#category-version-note").inner_text()
         finally:
             browser.close()
+
+
+def test_fork_titles_count_up_without_repeating():
+    from workbook_studio.service import fork_title
+    assert fork_title("CVC Words") == "CVC Words — V2"
+    assert fork_title("CVC Words", {"CVC Words — V2"}) == "CVC Words — V3"
+    assert fork_title("CVC Words — V2") == "CVC Words — V2.2"
+    assert fork_title("CVC Words — V2.2") == "CVC Words — V2.3"
+    assert fork_title("CVC Words — V2", {"CVC Words — V2.2"}) == "CVC Words — V2.3"
+    assert fork_title("CVC Words — new version") == "CVC Words — V2.2"
+
+
+def test_library_shows_one_card_per_format_with_a_version_menu(tmp_path, monkeypatch):
+    root = tmp_path / "books"
+    kit.install(root, monkeypatch)
+    manager = GuidedManager(root, default_registry())
+    for colour in ("#222222", "#333333"):
+        manager.publish_format_v2("quality-format", "Quality Format",
+                                  kit.format_spec(manager, {"heading_color": colour}))
+    with running_app(root) as base, sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1366, "height": 900})
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(base, wait_until="networkidle")
+            page.locator("#open-library").click()
+            page.locator("[data-library-tab='categories']").click()
+            cards = page.locator(".format-list-section article")
+            assert cards.count() == 1 and "v3" in cards.first.locator("strong").inner_text()
+            cards.first.click(button="right")
+            page.locator("[data-pick-version='1']").click()
+            assert "v1" in cards.first.locator("strong").inner_text()
+            cards.first.click(button="right")
+            page.locator("[data-delete-version='1']").click()
+            page.wait_for_function("document.querySelector('#library-notice')?.innerText.includes('v1 was removed')")
+            assert "2 versions" in cards.first.locator("strong").inner_text()
+        finally:
+            browser.close()

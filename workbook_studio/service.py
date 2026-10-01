@@ -8,6 +8,7 @@ listed and deleted but never changed.
 from __future__ import annotations
 
 import json
+import re
 import math
 import os
 import threading
@@ -52,6 +53,30 @@ ENGINE_ID = LEGACY_CATEGORY_ID
 ENGINE_VERSION = LEGACY_CATEGORY_VERSION
 STYLE_ID = LEGACY_STYLE_ID
 STYLE_VERSION = LEGACY_STYLE_VERSION
+
+
+_FORK_SUFFIX = re.compile(r"\s+—\s+(?:V(\d+)(?:\.(\d+))?|new version)$")
+
+
+def fork_title(title: str, taken: set[str] = frozenset()) -> str:
+    """Name a fork: "Book" -> "Book — V2", "Book — V2" -> "Book — V2.2" -> "Book — V2.3".
+
+    The first free number is used, so forking the same book twice never
+    repeats a title.  Books from before this naming ("— new version") count as V2.
+    """
+    match = _FORK_SUFFIX.search(title)
+    if not match:
+        base, names = title, (f"V{n}" for n in range(2, 1000))
+    else:
+        base = title[:match.start()]
+        major = match.group(1) or "2"
+        minor = int(match.group(2) or 1)
+        names = (f"V{major}.{n}" for n in range(minor + 1, minor + 1000))
+    for name in names:
+        candidate = f"{base} — {name}"
+        if candidate not in taken:
+            return candidate
+    return f"{base} — copy"
 
 
 class WorkbookService:
@@ -622,6 +647,16 @@ class WorkbookService:
         report = carry(self, project, created.path)
         return self.snapshot(created.path), report
 
+    def _project_titles(self) -> set[str]:
+        titles = set()
+        if self.projects_root.is_dir():
+            for child in self.projects_root.iterdir():
+                try:
+                    titles.add(json.loads((child / "meta.json").read_text(encoding="utf-8"))["title"])
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue
+        return titles
+
     def fork_project(
         self, project: str | Path, category_id: str, category_version: int,
     ) -> ProjectSnapshot:
@@ -644,7 +679,7 @@ class WorkbookService:
                 raise StudioError("incompatible_definition", "This category has no available print style.")
             style = styles[0]
             spec = BookSpec(
-                niche=meta["niche"], title=f"{meta['title']} — new version",
+                niche=meta["niche"], title=fork_title(meta["title"], self._project_titles()),
                 author=meta["author"], audience=meta["audience"],
                 pages=meta["pages"], year=meta["year"], trim=meta["trim"],
                 generation_mode=studio["generation_mode"],
