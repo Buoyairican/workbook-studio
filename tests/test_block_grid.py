@@ -129,8 +129,10 @@ def test_library_dot_grid_panel_shows_the_dots_and_refuses_touching_parts(tmp_pa
             page.wait_for_function("!document.querySelector('#grid-test')?.disabled")
             page.screenshot(path=str(tmp_path / "grid.png"), full_page=True)
             page.locator("#grid-test").click()
-            page.locator("#block-lab-approve").wait_for(timeout=60_000)
-            assert '"grid"' in page.locator("#block-lab-package").input_value()
+            # One click print-tests and saves the new version.
+            page.wait_for_function(
+                "document.querySelector('#library-notice')?.innerText.includes('is saved')",
+                timeout=120_000)
         finally:
             browser.close()
 

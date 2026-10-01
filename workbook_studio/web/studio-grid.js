@@ -131,11 +131,31 @@ function bindGridPanel() {
   $('#grid-copy')?.addEventListener('click', () => copyText(gridRequest(),
     'Copied. Paste it to Claude or ChatGPT, say what to move, then paste its answer above.',
     'Copying failed. Select the grid text and copy it yourself.'));
-  $('#grid-test')?.addEventListener('click', () => {
-    const textarea = $('#block-lab-package');
-    if (!textarea || !gridEdit.result?.package) return;
-    textarea.value = gridEdit.result.package;
-    state.blockLabPackage = gridEdit.result.package;
-    importBlockLabPackage();
-  });
+  $('#grid-test')?.addEventListener('click', saveGridVersion);
+}
+
+// One click: print-test the moved grid and, when it prints well, save it.
+// Only a failing test stops to show the full preview with its problems.
+async function saveGridVersion() {
+  const payload = gridEdit.result?.package, button = $('#grid-test');
+  if (!payload || !button) return;
+  button.disabled = true; button.textContent = 'Print-testing and saving…';
+  gridEdit.error = ''; state.libraryError = '';
+  try {
+    const preview = await api('/api/library/blocks/preview', {method:'POST', body:JSON.stringify({package:payload})});
+    if (!preview.can_save) {
+      state.blockLabPackage = payload; state.blockLabPreview = {...preview, payload};
+      renderLibrary(); $('#block-lab-preview')?.scrollIntoView({block:'start'});
+      return;
+    }
+    const record = await api('/api/library/blocks/import-package', {method:'POST',
+      body:JSON.stringify({package:payload, approved_fingerprint:preview.fingerprint})});
+    state.blockLabPackage = ''; state.blockLabPrompt = ''; state.blockLabPreview = null;
+    state.libraryDrafts.blocks = null; gridEdit.key = null;
+    librarySuccess(`${record.label} v${record.version} is saved. To use it in a book, open Book Formats and click Create new version on your format; it picks the newest blocks for you.`);
+    await loadLibrary();
+    window.scrollTo({top:0});
+  } catch (error) {
+    gridEdit.error = error.message; renderGridPanel();
+  }
 }

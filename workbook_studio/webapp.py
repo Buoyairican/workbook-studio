@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -104,6 +105,21 @@ def _snapshot_data(project: ProjectSnapshot) -> dict:
         "latest_pdf": bool(project.latest_pdf),
         "completed_batches": list(project.completed_batches),
     }
+
+
+def _created_at(path: Path) -> str:
+    """When a book was made, so the sidebar can list the newest first."""
+    meta = path / "meta.json"
+    try:
+        created = json.loads(meta.read_text(encoding="utf-8")).get("studio", {}).get("created_at")
+        if isinstance(created, str) and created:
+            return created
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:   # books made before Studio recorded it
+        return datetime.fromtimestamp(meta.stat().st_mtime, timezone.utc).isoformat()
+    except OSError:
+        return ""
 
 
 def create_app(projects_root: Path, *, provider_factory=None, credential_store=None,
@@ -293,7 +309,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.get("/api/projects")
     def projects():
-        return {"projects": [_snapshot_data(project)
+        return {"projects": [{**_snapshot_data(project), "created": _created_at(project.path)}
                              for project in service.list_projects()]}
 
     @app.get("/api/definitions")

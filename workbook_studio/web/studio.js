@@ -71,12 +71,25 @@ function toast(message) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => element.classList.add('hidden'), 3500);
 }
 
+function bookState(project) {
+  if (!project.managed) return ['readonly', 'Read-only'];
+  return project.latest_pdf ? ['ready', 'PDF ready'] : ['progress', 'In progress'];
+}
+function bookDate(value) {
+  const date = value ? new Date(value) : null;
+  return date && !isNaN(date) ? date.toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'}) : '';
+}
 function renderSidebar() {
   $('#book-count').textContent = state.projects.length;
-  $('#project-list').innerHTML = state.projects.map((project) => `
-    <button class="project-link ${state.current?.id === project.id ? 'active' : ''}" data-project="${safe(project.id)}" type="button" title="${safe(project.title)}">
-      <strong>${safe(project.title)}</strong><span>${project.managed ? (project.latest_pdf ? 'PDF ready' : 'In progress') : 'Existing book · read-only'}</span>
-    </button>`).join('');
+  $('#project-search-box').classList.toggle('hidden', state.projects.length < 2);
+  const query = (state.projectSearch || '').trim().toLowerCase();
+  const shown = state.projects.filter((project) => !query || `${project.title} ${project.author || ''}`.toLowerCase().includes(query));
+  $('#project-list').innerHTML = shown.map((project) => {
+    const [kind, label] = bookState(project), date = bookDate(project.created);
+    return `<button class="project-link ${state.current?.id === project.id ? 'active' : ''}" data-project="${safe(project.id)}" type="button" title="${safe(project.title)}">
+      <strong>${safe(project.title)}</strong><span class="project-meta"><em class="book-state book-state-${kind}">${label}</em>${date ? `<time>${safe(date)}</time>` : ''}</span>
+    </button>`;
+  }).join('') || (query ? `<p class="muted project-empty">No book matches “${safe(state.projectSearch.trim())}”.</p>` : '');
   document.querySelectorAll('[data-project]').forEach((button) => {
     button.addEventListener('click', () => openProject(button.dataset.project));
     button.addEventListener('contextmenu', (event) => { event.preventDefault(); showBookMenu(button.dataset.project, event.clientX, event.clientY); });
@@ -760,7 +773,11 @@ async function pollJob(jobId) {
 }
 
 async function refreshProjects(selectId) {
-  const data = await api('/api/projects'); state.projects = data.projects;
+  const data = await api('/api/projects');
+  // Newest book first; books with no date keep their order at the end.
+  state.projects = data.projects.map((project, index) => ({project, index}))
+    .sort((a, b) => String(b.project.created || '').localeCompare(String(a.project.created || '')) || a.index - b.index)
+    .map(({project}) => project);
   if (selectId) state.current = state.projects.find((project) => project.id === selectId) || null;
   else if (state.current) state.current = state.projects.find((project) => project.id === state.current.id) || null;
   renderSidebar();
@@ -810,9 +827,58 @@ function selectedCategory() {
     (item) => definitionKey(item) === $('#category-select').value
   );
 }
+function categoryVersions(id) {
+  return (state.definitions?.categories || []).filter((item) => item.id === id).sort((a, b) => b.version - a.version);
+}
+function newestCategories() {
+  const seen = new Set();
+  return (state.definitions?.categories || []).filter((item) => !seen.has(item.id) && seen.add(item.id))
+    .map((item) => categoryVersions(item.id)[0]);
+}
+function categoryOption(item) {
+  const label = categoryVersions(item.id).length > 1 ? `${item.label} · v${item.version}` : item.label;
+  return `<option value="${safe(definitionKey(item))}">${safe(label)}</option>`;
+}
+function chooseCategoryVersion(key, render=true) {
+  const select = $('#category-select');
+  if (![...select.options].some((option) => option.value === key)) {
+    const item = state.definitions.categories.find((entry) => definitionKey(entry) === key);
+    if (!item) return;
+    // Show the chosen older version in place of its format's newest one.
+    [...select.options].find((option) => option.value.split('@')[0] === item.id)?.remove();
+    select.insertAdjacentHTML('beforeend', categoryOption(item));
+  }
+  select.value = key;
+  if (render) renderCategoryFields();
+}
+function showCategoryVersions(x, y) {
+  closeCategoryVersions();
+  const current = selectedCategory();
+  const versions = current ? categoryVersions(current.id) : [];
+  if (versions.length < 2) return false;
+  const menu = document.createElement('div');
+  menu.id = 'category-version-menu'; menu.className = 'version-menu'; menu.setAttribute('role', 'menu');
+  menu.innerHTML = `<strong>${safe(current.label)}</strong>${versions.map((item, index) =>
+    `<button type="button" role="menuitem" data-category-version="${safe(definitionKey(item))}" class="${item.version === current.version ? 'active' : ''}">v${item.version}${index === 0 ? ' · newest' : ''}</button>`).join('')}`;
+  const dialog = $('#new-dialog'), box = dialog.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, x - box.left)}px`; menu.style.top = `${y - box.top + dialog.scrollTop}px`;
+  dialog.append(menu);
+  menu.querySelectorAll('[data-category-version]').forEach((button) => button.addEventListener('click', () => {
+    chooseCategoryVersion(button.dataset.categoryVersion); closeCategoryVersions();
+  }));
+  return true;
+}
+function closeCategoryVersions() { $('#category-version-menu')?.remove(); }
 function renderCategoryFields() {
   const category = selectedCategory();
   if (!category) return;
+  const versions = categoryVersions(category.id), newest = versions[0];
+  $('#category-version-note').innerHTML = versions.length > 1
+    ? `${category.version === newest.version ? 'Newest version.' : `Older version (newest is v${newest.version}).`} <button type="button" class="link-button" id="category-versions">Other versions</button> or right-click the picker.`
+    : '';
+  $('#category-versions')?.addEventListener('click', (event) => {
+    const rect = event.currentTarget.getBoundingClientRect(); showCategoryVersions(rect.left, rect.bottom + 4);
+  });
   const oldStyle = $('#style-select').value;
   const styles = category.styles.map((ref) =>
     state.definitions.styles.find((item) => item.id === ref.id && item.version === ref.version)
@@ -834,11 +900,11 @@ async function loadDefinitions() {
   try {
     state.definitions = await api('/api/definitions');
     const oldCategory = $('#category-select').value;
-    $('#category-select').innerHTML = state.definitions.categories.map((item) =>
-      `<option value="${safe(definitionKey(item))}">${safe(item.label)}</option>`
-    ).join('');
+    // One entry per format, on its newest version; older versions are chosen
+    // with a right-click (or the Versions button) on the picker.
+    $('#category-select').innerHTML = newestCategories().map(categoryOption).join('');
     if (state.definitions.categories.some((item) => definitionKey(item) === oldCategory)) {
-      $('#category-select').value = oldCategory;
+      chooseCategoryVersion(oldCategory, false);
     }
     renderCategoryFields();
   } catch { /* The built-in category remains available if catalog loading fails. */ }
@@ -2371,7 +2437,15 @@ $('#generation-mode').addEventListener('change', (event) => {
     'No API key is needed for copy & paste.';
   if (event.target.value === 'api') showKeyForm();
 });
+$('#project-search').addEventListener('input', (event) => { state.projectSearch = event.target.value; renderSidebar(); });
 $('#category-select').addEventListener('change', renderCategoryFields);
+$('#category-select').addEventListener('contextmenu', (event) => {
+  if (showCategoryVersions(event.clientX, event.clientY)) event.preventDefault();
+});
+$('#new-dialog').addEventListener('click', (event) => {
+  if (!event.target.closest('#category-version-menu, #category-versions')) closeCategoryVersions();
+});
+$('#new-dialog').addEventListener('close', closeCategoryVersions);
 $('#book-form').elements.namedItem('year').value = new Date().getFullYear();
 $('#book-form').addEventListener('submit', async (event) => {
   event.preventDefault(); const form = event.currentTarget;
