@@ -145,7 +145,6 @@ def _predicted(pixels: bytes, width: int, height: int, colors: int) -> bytes:
 def _stream_parts(stream) -> tuple[str, int, int, bytes] | None:
     """(mode, width, height, pixels) of an 8-bit Flate image we can resample."""
     import pikepdf
-    from PIL import Image  # noqa: F401  (Pillow must be present)
 
     if stream.get("/BitsPerComponent") != 8 or "/Decode" in stream or "/Matte" in stream:
         return None
@@ -267,6 +266,7 @@ def slim(path: Path) -> dict:
     path = Path(path)
     before = path.stat().st_size
     report = {"before": before, "after": before, "pictures": 0}
+    slimmer = path.with_name(path.stem + ".slim.pdf")
     try:
         import pikepdf
 
@@ -290,7 +290,6 @@ def slim(path: Path) -> dict:
                 if _resample(obj, new_w, new_h):
                     changed += 1
             pdf.remove_unreferenced_resources()
-            slimmer = path.with_name(path.stem + ".slim.pdf")
             # Same structure as Chrome's PDF (no object streams), so the PDF
             # version stays what the printer already accepts.
             pdf.save(slimmer, compress_streams=True,
@@ -302,7 +301,7 @@ def slim(path: Path) -> dict:
         else:
             slimmer.unlink(missing_ok=True)
     except Exception as exc:                 # never block a book over a smaller file
-        path.with_name(path.stem + ".slim.pdf").unlink(missing_ok=True)
+        slimmer.unlink(missing_ok=True)
         report["error"] = str(exc)
     return report
 
@@ -315,8 +314,8 @@ _BOOK_BUILDERS = ("workbook_studio.structured_runtime", "workbook_studio.format_
 def install() -> None:
     """Slim every book PDF right after Chrome prints it (once per process).
 
-    Each book builder gets its own wrapped copy of the export module, so the
-    original engine and the format proofs keep the module untouched.
+    Both book builders are handed one wrapped copy of the export module, so
+    the original engine and the format proofs keep the module untouched.
     """
     import importlib
     import types

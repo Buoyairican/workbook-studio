@@ -1,9 +1,9 @@
 """Check every activity of a Book Format before a book is written.
 
 Each block carries its own examples (its fixtures).  Before a book's first
-batch, Studio runs every example through exactly what a pasted batch goes
-through on this format: the block's validation, Studio's content checks,
-answer mixing, printing and the answer key.
+batch, Studio runs every example through what a pasted batch goes through
+on this format: the block's validation, answer mixing, printing and the
+answer key.
 
 - When mixing would break a block's own rules, Studio keeps its answer order
   (``mixing_guard``); when a block's own example instruction asks for

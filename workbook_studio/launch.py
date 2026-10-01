@@ -11,14 +11,7 @@ from pathlib import Path
 
 
 def _already_running(port: int, timeout: float = 2.0) -> bool:
-    try:
-        with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/api/session", timeout=timeout,
-        ) as response:
-            import json
-            return json.load(response).get("app") == "workbook-studio"
-    except (OSError, ValueError, urllib.error.URLError):
-        return False
+    return _session(port, timeout) is not None
 
 
 def _session(port: int, timeout: float = 2.0) -> dict | None:
