@@ -366,6 +366,74 @@ def _svg(drawn: list[dict], columns: int, rows: int, *, dots: bool = False,
 
 
 # =============================================================================================
+# How many dots: from the block's shape on the page
+# =============================================================================================
+
+_HEADING_IN = 0.7                 # the block's heading bar and padding, inches
+_MIN_ROWS = {"full": 6, "one_third": 6, "one_fifth": 3}
+
+
+@lru_cache(maxsize=None)
+def block_shape(size: str) -> float:
+    """Height / width of the drawing area of a block of this size (both page sizes)."""
+    from kidsbook import config as C
+
+    from .block_packages import SIZE_UNITS, TOTAL_PAGE_UNITS
+
+    ratios = []
+    for trim in ("6x9", "8.5x11"):
+        page = C.get_trim(trim)
+        height = page.content_h * SIZE_UNITS[size] / TOTAL_PAGE_UNITS - _HEADING_IN
+        ratios.append(height / (page.content_w - 0.3))
+    return sum(ratios) / len(ratios)
+
+
+@lru_cache(maxsize=None)
+def recommended(size: str) -> dict:
+    """The dots for a block of this size: about square spacing, filling its shape.
+
+    A full page is tall (12 x 18 dots); a one-third block is wide and low
+    (16 x 6); a one-fifth block is a strip (18 x 3).  Small blocks get more
+    columns so they still have a few rows to place things on.
+    """
+    shape = block_shape(size)
+    for columns in range(12, 25, 2):
+        rows = min(24, round((columns + 1) * shape - 1))
+        if rows >= _MIN_ROWS.get(size, 4):
+            return {"columns": columns, "rows": rows}
+    return {"columns": 24, "rows": max(3, min(24, round(25 * shape - 1)))}
+
+
+def table_example(source: str = "words", count: int = 8) -> dict:
+    """A one-third dot_grid: a table of cells, each with a word on top and room to draw."""
+    across = count // 2
+    width = 16 / across
+    items: list[dict] = [{"kind": "box", "at": [8.5, 3.5], "width": 16, "height": 6}]
+    items += [{"kind": "line", "from": [0.5 + width * index, 0.5],
+               "to": [0.5 + width * index, 6.5]} for index in range(1, across)]
+    items += [{"kind": "line", "from": [0.5, 3.5], "to": [16.5, 3.5]}]
+    items += [{"kind": "text", "at": [0.5 + width * (index % across + 0.5),
+                                      1.25 + 3 * (index // across)],
+               "width": width - 0.5, "source": source, "index": index}
+              for index in range(count)]
+    return {"type": "dot_grid", "columns": 16, "rows": 6, "items": items}
+
+
+def shape_problem(size: str, columns: int, rows: int) -> str | None:
+    """A grid whose shape is far from its block's leaves big empty strips."""
+    shape = block_shape(size)
+    grid = (rows + 1) / (columns + 1)
+    if 0.7 * shape <= grid <= 1.4 * shape:
+        return None
+    best = recommended(size)
+    kind = {"full": "A full-page block", "one_third": "A one-third block",
+            "one_fifth": "A one-fifth block"}.get(size, "This block")
+    return (f"{kind} is {'taller' if grid < shape else 'wider'} than a {columns} x {rows} grid, "
+            f"so the drawing would leave empty space. Use {best['columns']} columns and "
+            f"{best['rows']} rows of dots.")
+
+
+# =============================================================================================
 # AI blocks: the dot_grid layout piece
 # =============================================================================================
 
@@ -380,7 +448,8 @@ ITEM_FIELDS: dict[str, tuple[set[str], set[str]]] = {
 }
 
 HELP = ("{type, columns, rows, items}: place every part exactly on an invisible grid of dots, "
-        "columns 4-24 across and rows 4-24 down, numbered from 1 at the top left. Each item "
+        "columns across and rows down (Studio gives the numbers for each block size: full "
+        "12 x 18, one_third 16 x 6, one_fifth 18 x 3), numbered from 1 at the top left. Each item "
         "has a kind and sits with its middle on \"at\": [column, row] (steps of 0.25). Kinds: "
         "text {at, source|literal, index?, width?, size? small|medium|large} (shrinks to its "
         "width, then two lines); words {at, source (array of strings), width?} (a word bank); "
@@ -415,10 +484,10 @@ def _validate_dot_grid(node: dict, path: str, ctx) -> None:
     if "template" in path:
         ctx.add("component.dot_grid", path, "A dot_grid cannot be inside a repeat.")
         return
-    for name in ("columns", "rows"):
-        if type(node.get(name)) is not int or not 4 <= node[name] <= 24:
+    for name, low in (("columns", 4), ("rows", 3)):
+        if type(node.get(name)) is not int or not low <= node[name] <= 24:
             ctx.add("component.dot_grid", f"{path}.{name}",
-                    f"{name} must be a whole number from 4 to 24.")
+                    f"{name} must be a whole number from {low} to 24.")
     items = node.get("items")
     if not isinstance(items, list) or not 1 <= len(items) <= 80:
         ctx.add("component.dot_grid", f"{path}.items", "items must be a list of 1 to 80 parts.")
@@ -600,7 +669,10 @@ def dot_grid_nodes(layout: Any):
 
 DOT_GRID_CSS = (".wbp-dot-grid{display:flex;align-items:center;justify-content:center;"
                 "min-height:0;min-width:0;align-self:stretch;flex:1 1 auto}"
-                ".wbp-dot-grid>svg{display:block;width:100%;height:100%;max-height:100%}")
+                ".wbp-dot-grid>svg{display:block;width:100%;height:100%;max-height:100%}"
+                ".wbp-classic .wbp-grid-area{min-height:0;flex:1 1 0;align-self:stretch}"
+                ".wbp-classic .wbp-grid-area>svg{display:block;width:100%;height:100%;"
+                "max-height:100%}")
 
 
 def uses_dot_grid(layout: Any) -> bool:
@@ -638,13 +710,14 @@ PART_NAMES = {
 
 DEFAULTS: dict[str, dict] = {
     "venn-sort": {
-        "columns": 12, "rows": 12,
+        # Venn Sort is a full-page block: 12 x 18 dots (see ``recommended``).
+        "columns": 12, "rows": 18,
         "parts": {
-            "left_label": {"at": [3.5, 1], "width": 5, "size": "medium"},
-            "right_label": {"at": [9.5, 1], "width": 5, "size": "medium"},
-            "left_circle": {"at": [4.75, 5.5], "radius": 3.5},
-            "right_circle": {"at": [8.25, 5.5], "radius": 3.5},
-            "word_bank": {"at": [6.5, 10.75], "width": 12},
+            "left_label": {"at": [3.25, 4], "width": 5.5, "size": "medium"},
+            "right_label": {"at": [9.75, 4], "width": 5.5, "size": "medium"},
+            "left_circle": {"at": [4.5, 9.5], "radius": 3.75},
+            "right_circle": {"at": [8.5, 9.5], "radius": 3.75},
+            "word_bank": {"at": [6.5, 15.5], "width": 12},
         },
         "lines": [],
     },
@@ -864,6 +937,11 @@ def install() -> None:
         if layout.get("type") == "classic_block" and "grid" in layout:
             return [packages.PackageDiagnostic("content.grid", base_path, problem)
                     for problem in check(layout["block"], content, layout["grid"])]
+        if (base_path == "$.fixtures.normal" and layout.get("type") == "dot_grid"
+                and package.get("size") in packages.SIZE_UNITS):
+            problem = shape_problem(package["size"], layout["columns"], layout["rows"])
+            if problem:
+                found.append(packages.PackageDiagnostic("layout.grid_shape", "$.layout", problem))
         for node in dot_grid_nodes(layout):
             found += [packages.PackageDiagnostic("content.grid", base_path, problem)
                       for problem in dot_grid_problems(node, content)]
@@ -889,7 +967,9 @@ def install() -> None:
 
     def to_block_definition(self, *args, **kwargs):
         definition = original_definition(self, *args, **kwargs)
-        if uses_dot_grid(self.manifest().get("layout")):
+        layout = self.manifest().get("layout")
+        if uses_dot_grid(layout) or (isinstance(layout, dict) and "grid" in layout
+                                     and layout.get("type") == "classic_block"):
             from dataclasses import replace
 
             definition = replace(definition,

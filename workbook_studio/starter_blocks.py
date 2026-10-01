@@ -11,6 +11,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from .block_grid import table_example
+
 
 def _text(maximum: int, minimum: int = 1) -> dict:
     return {"type": "string", "minLength": minimum, "maxLength": maximum}
@@ -404,12 +406,7 @@ STARTER_BLOCKS: list[dict] = [
     _package(
         "draw-each-word", "Draw Each Word", "one_third", "phonics, vocabulary or any topic",
         {"words": _array(_text(9), 8, 8)},
-        {"type": "dot_grid", "columns": 12, "rows": 8, "items": [
-            {"kind": "box", "at": [6.5, 4.5], "width": 12, "height": 8},
-            *({"kind": "line", "from": [x, 0.5], "to": [x, 8.5]} for x in (3.5, 6.5, 9.5)),
-            {"kind": "line", "from": [0.5, 4.5], "to": [12.5, 4.5]},
-            *({"kind": "text", "at": [2 + 3 * (index % 4), 1.25 + 4 * (index // 4)],
-               "width": 2.5, "source": "words", "index": index} for index in range(8))]},
+        table_example("words", 8),
         ({"words": ["cat", "sun", "hat", "dog", "cup", "bed", "pen", "egg"]},
          {"words": ["name", "gate", "vase", "rake", "late", "same", "cake", "face"]},
          {"words": ["butterfly", "crocodile", "dinosaurs", "astronaut", "telescope",

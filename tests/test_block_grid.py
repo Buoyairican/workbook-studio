@@ -33,15 +33,15 @@ def test_the_default_layout_keeps_labels_off_the_circles():
 
 
 def test_parts_that_touch_are_refused_in_plain_words():
-    on_the_line = {"parts": {"left_label": {"at": [3.5, 2]}}}
+    on_the_line = {"parts": {"left_label": {"at": [4.5, 5.75]}}}
     assert block_grid.check("venn-sort", SAMPLE, on_the_line) == [
         "The left label touches the line of the left circle. Move it fully inside or outside "
         "the circle."]
     apart = {"parts": {"left_circle": {"at": [2, 5.5], "radius": 1.5}}}
     assert any("must overlap" in problem for problem in block_grid.check("venn-sort", SAMPLE, apart))
-    across = {"lines": [{"from": [0.5, 1], "to": [12.5, 1]}]}
+    across = {"lines": [{"from": [0.5, 4], "to": [12.5, 4]}]}
     assert any("dividing line" in problem for problem in block_grid.check("venn-sort", SAMPLE, across))
-    outside = {"parts": {"word_bank": {"at": [6.5, 12.75]}}}
+    outside = {"parts": {"word_bank": {"at": [6.5, 18.75]}}}
     assert any("goes outside" in problem for problem in block_grid.check("venn-sort", SAMPLE, outside))
     assert block_grid.shape_problems("venn-sort", {"parts": {"title": {}}})
 
@@ -58,7 +58,7 @@ def test_without_a_grid_the_block_prints_exactly_as_before():
 
 def test_a_package_with_a_bad_grid_is_refused():
     with pytest.raises(BlockPackageValidationError) as caught:
-        validate_block_package(_package({"parts": {"left_label": {"at": [3.5, 2]}}}))
+        validate_block_package(_package({"parts": {"left_label": {"at": [4.5, 5.75]}}}))
     assert any("touches the line" in item.message for item in caught.value.diagnostics)
     with pytest.raises(BlockPackageValidationError):
         validate_block_package({**classic_package("logic-grid"), "version": 2,
@@ -82,7 +82,7 @@ def test_grid_preview_makes_the_next_version(tmp_path, monkeypatch):
     manager.publish_block_package(classic_package("venn-sort"))
     assert "classic-venn-sort" in manager.catalog()["grid_blocks"]
 
-    bad = manager.grid_preview("classic-venn-sort", {"parts": {"left_label": {"at": [3.5, 2]}}})
+    bad = manager.grid_preview("classic-venn-sort", {"parts": {"left_label": {"at": [4.5, 5.75]}}})
     assert bad["examples"][0]["problems"]
     preview = manager.grid_preview("classic-venn-sort", {"parts": {"left_label": {"at": [3, 1]}}})
     assert all(not example["problems"] for example in preview["examples"])
@@ -118,7 +118,7 @@ def test_library_dot_grid_panel_shows_the_dots_and_refuses_touching_parts(tmp_pa
             assert page.locator("#grid-panel .grid-svg svg circle[fill='#e8175d']").count() > 50
             assert page.locator("#grid-test").is_enabled()
 
-            grid = {"parts": {"left_label": {"at": [3.5, 2]}}}
+            grid = {"parts": {"left_label": {"at": [4.5, 5.75]}}}
             page.locator("#grid-json").fill(json.dumps(grid))
             page.locator("#grid-show").click()
             page.locator("#grid-problems:not(.hidden)").wait_for()
@@ -139,12 +139,6 @@ def test_library_dot_grid_panel_shows_the_dots_and_refuses_touching_parts(tmp_pa
 
 def _table_package(version=1):
     """'Draw a matching picture for each word': eight words in a table of cells."""
-    xs = [2, 5, 8, 11]
-    items = [{"kind": "box", "at": [6.5, 4.5], "width": 12, "height": 8}]
-    items += [{"kind": "line", "from": [x, 0.5], "to": [x, 8.5]} for x in (3.5, 6.5, 9.5)]
-    items += [{"kind": "line", "from": [0.5, 4.5], "to": [12.5, 4.5]}]
-    items += [{"kind": "text", "at": [xs[i % 4], 1.25 + 4 * (i // 4)], "width": 2.5,
-               "source": "words", "index": i} for i in range(8)]
     words = lambda w: {"instruction": "Draw a matching picture for each word.", "words": w}
     return {
         "schema_version": 2, "kind": "workbook-block", "id": "draw-each-word", "version": version,
@@ -159,7 +153,7 @@ def _table_package(version=1):
                                                "maxLength": 9}}}},
         "assets": {"icons": [], "fonts": []},
         "shell": {"instruction": "instruction"},
-        "layout": {"type": "dot_grid", "columns": 12, "rows": 8, "items": items},
+        "layout": block_grid.table_example("words", 8),
         "rules": {"answer": {"type": "open_response", "text": "Answers will vary."},
                   "assertions": [{"type": "nonblank", "field": "instruction"}]},
         "fixtures": {"minimum": words(["cat", "sun", "hat", "dog", "cup", "bed", "pen", "egg"]),
@@ -185,9 +179,22 @@ def test_an_ai_block_places_its_parts_on_the_dots():
     assert ".wbp-dot-grid" not in plain.css
 
 
+def test_the_dots_follow_the_block_size():
+    assert block_grid.recommended("full") == {"columns": 12, "rows": 18}
+    assert block_grid.recommended("one_third") == {"columns": 16, "rows": 6}
+    assert block_grid.recommended("one_fifth") == {"columns": 18, "rows": 3}
+    package = _table_package()
+    package["layout"]["columns"], package["layout"]["rows"] = 16, 12
+    package["layout"]["items"] = [{"kind": "circle", "at": [8, 6], "radius": 3}]
+    with pytest.raises(BlockPackageValidationError) as caught:
+        validate_block_package(package)
+    assert any("Use 16 columns and 6 rows of dots" in item.message
+               for item in caught.value.diagnostics)
+
+
 def test_an_ai_block_whose_parts_touch_is_refused():
     package = _table_package()
-    package["layout"]["items"][5]["at"] = [2, 4.5]           # a word on the middle line
+    package["layout"]["items"][5]["at"] = [2.5, 3.5]         # a word on the middle line
     with pytest.raises(BlockPackageValidationError) as caught:
         validate_block_package(package)
     assert any("Item 6 (text" in item.message and "touches item 5 (line)" in item.message
@@ -207,6 +214,7 @@ def test_the_ai_prompt_asks_for_the_dot_grid():
                                  goal="Draw a picture for each word.", trims=["6x9", "8.5x11"],
                                  placement="grid")
     assert "PLACE THE ACTIVITY ON THE DOT GRID" in grid and "- dot_grid: " in grid
+    assert '"columns": 16 and "rows": 6' in grid
     auto = build_block_ai_prompt(block_id="draw-each", label="Draw", size="one_third",
                                  goal="Draw a picture for each word.", trims=["6x9", "8.5x11"])
     assert "PLACE THE ACTIVITY ON THE DOT GRID" not in auto
@@ -218,11 +226,11 @@ def test_grid_preview_of_an_ai_block(tmp_path, monkeypatch):
     manager = GuidedManager(tmp_path, default_registry())
     manager.publish_block_package(_table_package())
     piece = json.loads(json.dumps(_table_package()["layout"]))
-    piece["items"][5]["at"] = [2, 1.5]
+    piece["items"][5]["at"] = [2.5, 1.5]
     preview = manager.grid_preview("draw-each-word", piece)
     assert preview["examples"] and not any(example["problems"] for example in preview["examples"])
-    assert json.loads(preview["package"])["layout"]["items"][5]["at"] == [2, 1.5]
-    piece["items"][5]["at"] = [2, 4.5]
+    assert json.loads(preview["package"])["layout"]["items"][5]["at"] == [2.5, 1.5]
+    piece["items"][5]["at"] = [2.5, 3.5]
     bad = manager.grid_preview("draw-each-word", piece)
     assert any("touches" in problem for example in bad["examples"] for problem in example["problems"])
 

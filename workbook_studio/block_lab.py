@@ -258,40 +258,28 @@ def _json_contract(block_id: str, label: str, size: str, version: int,
 
 PLACEMENTS = ("grid", "auto")
 
-_GRID_EXAMPLE = {
-    "type": "dot_grid", "columns": 12, "rows": 8, "items": [
-        {"kind": "box", "at": [6.5, 4.5], "width": 12, "height": 8},
-        {"kind": "line", "from": [3.5, 0.5], "to": [3.5, 8.5]},
-        {"kind": "line", "from": [6.5, 0.5], "to": [6.5, 8.5]},
-        {"kind": "line", "from": [9.5, 0.5], "to": [9.5, 8.5]},
-        {"kind": "line", "from": [0.5, 4.5], "to": [12.5, 4.5]},
-        {"kind": "text", "at": [2, 1.25], "width": 2.5, "source": "words", "index": 0},
-        {"kind": "text", "at": [5, 1.25], "width": 2.5, "source": "words", "index": 1},
-        {"kind": "text", "at": [8, 1.25], "width": 2.5, "source": "words", "index": 2},
-        {"kind": "text", "at": [11, 1.25], "width": 2.5, "source": "words", "index": 3},
-        {"kind": "text", "at": [2, 5.25], "width": 2.5, "source": "words", "index": 4},
-        {"kind": "text", "at": [5, 5.25], "width": 2.5, "source": "words", "index": 5},
-        {"kind": "text", "at": [8, 5.25], "width": 2.5, "source": "words", "index": 6},
-        {"kind": "text", "at": [11, 5.25], "width": 2.5, "source": "words", "index": 7},
-    ]}
+def _grid_steps(size: str) -> list[str]:
+    from .block_grid import recommended, table_example
 
-_GRID_STEPS = [
-    "2. PLACE THE ACTIVITY ON THE DOT GRID. The layout is one dot_grid piece (see "
-    "dot_grid under STUDIO COMPONENTS): an invisible grid of dots, numbered from 1 at the "
-    "top left, where every part sits with its middle on \"at\": [column, row]. Sketch the "
-    "block on the dots first: where each word, picture, circle, box and line goes.",
-    "   - Choose columns and rows with the block's shape: a one_third block is about twice "
-    "as wide as tall (12 x 6 to 12 x 8); a full-page block is taller than wide (10 x 12).",
-    "   - Leave at least half a dot between parts. Text and pictures may sit fully inside a "
-    "box or circle, never across its line. Lines and boxes make cells; put each cell's text "
-    "at the top of the cell and leave the rest empty for the child.",
-    "   - Give every text a width (in dots) that its longest maximum-fixture value fits; long "
-    "text shrinks, then splits onto two lines. Use index to place the items of an array one "
-    "by one, and give that array equal minItems and maxItems.",
-    "   - Writing space is a box (dashed for drawing) or a line for the child to write on.",
-    "   - Example (8 words in a table of cells, each with room to draw): "
-    + json.dumps(_GRID_EXAMPLE, separators=(",", ":")),
-]
+    dots = recommended(size)
+    return [
+        "2. PLACE THE ACTIVITY ON THE DOT GRID. The layout is one dot_grid piece (see "
+        "dot_grid under STUDIO COMPONENTS): an invisible grid of dots, numbered from 1 at the "
+        "top left, where every part sits with its middle on \"at\": [column, row]. Sketch the "
+        "block on the dots first: where each word, picture, circle, box and line goes.",
+        f"   - Use exactly \"columns\": {dots['columns']} and \"rows\": {dots['rows']}. Studio "
+        f"chose them from this block's size ({size}) so the dots cover the whole block, about "
+        "evenly spaced; a grid of another shape leaves empty strips and is refused.",
+        "   - Leave at least half a dot between parts. Text and pictures may sit fully inside a "
+        "box or circle, never across its line. Lines and boxes make cells; put each cell's "
+        "text at the top of the cell and leave the rest empty for the child.",
+        "   - Give every text a width (in dots) that its longest maximum-fixture value fits; "
+        "long text shrinks, then splits onto two lines. Use index to place the items of an "
+        "array one by one, and give that array equal minItems and maxItems.",
+        "   - Writing space is a box (dashed for drawing) or a line for the child to write on.",
+        "   - Example for a one_third block (8 words in a table of cells, each with room to "
+        "draw): " + json.dumps(table_example(), separators=(",", ":")),
+    ]
 
 
 def build_block_ai_prompt(
@@ -366,7 +354,7 @@ def build_block_ai_prompt(
         "HOW TO DESIGN THIS BLOCK",
         "1. Put the child's instruction in a content field and name it in shell; Studio draws "
         "the frame and heading.",
-        *(_GRID_STEPS if placement == "grid" else [
+        *(_grid_steps(size) if placement == "grid" else [
             "2. Build the activity from the STUDIO COMPONENTS below wherever one fits. Use the "
             "basic layout primitives only to arrange components and text."]),
         "3. Give the child room to answer inside the block: writing_lines, handwriting_rows, "

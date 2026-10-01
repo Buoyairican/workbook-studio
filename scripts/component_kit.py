@@ -69,24 +69,22 @@ def _picture_card_example() -> tuple[dict, dict]:
 
 
 def _dot_grid_example() -> tuple[dict, dict]:
-    words = ["name", "gate", "vase", "rake"]
-    items = [{"kind": "box", "at": [6.5, 3], "width": 12, "height": 5}]
-    items += [{"kind": "line", "from": [x, 0.5], "to": [x, 5.5]} for x in (3.5, 6.5, 9.5)]
-    items += [{"kind": "text", "at": [2 + 3 * index, 1.25], "width": 2.5, "source": "words",
-               "index": index} for index in range(4)]
+    from workbook_studio.block_grid import table_example
+
+    words = ["name", "gate", "vase", "rake", "late", "same", "cake", "face"]
     payload = {
         "schema_version": 2, "kind": "workbook-block", "id": "kit-dot-grid", "version": 1,
         "label": "Kit Dot Grid", "order": 1, "size": "one_third",
-        "content_prompt": "Four short words to draw.",
+        "content_prompt": "Eight short words to draw.",
         "content_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema",
                            "type": "object", "additionalProperties": False,
                            "required": ["words"],
-                           "properties": {"words": {"type": "array", "minItems": 4,
-                                                    "maxItems": 4,
+                           "properties": {"words": {"type": "array", "minItems": 8,
+                                                    "maxItems": 8,
                                                     "items": {"type": "string", "minLength": 1,
                                                               "maxLength": 8}}}},
         "assets": {"icons": [], "fonts": []},
-        "layout": {"type": "dot_grid", "columns": 12, "rows": 5, "items": items},
+        "layout": table_example("words", 8),
         "rules": {"answer": {"type": "open_response", "text": "Answers will vary."},
                   "assertions": []},
         "fixtures": {name: {"words": words} for name in ("minimum", "normal", "maximum")},
