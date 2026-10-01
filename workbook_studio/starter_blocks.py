@@ -11,6 +11,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from .block_grid import table_example
+
 
 def _text(maximum: int, minimum: int = 1) -> dict:
     return {"type": "string", "minLength": minimum, "maxLength": maximum}
@@ -400,6 +402,17 @@ STARTER_BLOCKS: list[dict] = [
         ({"groups": ["A", "B"]}, {"groups": ["Frogs", "Both", "Toads"]},
          {"groups": ["Ancient Rome", "Both empires", "Ancient Greece"]}),
         icon="lightbulb", prompt="Two or three headings for a compare-and-contrast organizer."),
+    # --- dot grid ----------------------------------------------------------------
+    _package(
+        "draw-each-word", "Draw Each Word", "one_third", "phonics, vocabulary or any topic",
+        {"words": _array(_text(9), 8, 8)},
+        table_example("words", 8),
+        ({"words": ["cat", "sun", "hat", "dog", "cup", "bed", "pen", "egg"]},
+         {"words": ["name", "gate", "vase", "rake", "late", "same", "cake", "face"]},
+         {"words": ["butterfly", "crocodile", "dinosaurs", "astronaut", "telescope",
+                    "pineapple", "chocolate", "snowflake"]}),
+        icon="pencil", prompt="Eight short words the child can draw, one for each cell of a "
+        "table; the child draws a matching picture under each word."),
 ]
 
 _TABLE_HEADERS = {

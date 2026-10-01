@@ -25,6 +25,7 @@ from .guided_runtime import GuidedBook, GuidedRuntime
 from .guided_store import GuidedStore
 from .format_v2_store import FormatV2Store
 from .models import StudioError
+from .block_grid import grid_blocks, install as install_grid
 
 
 TEMPLATES = (
@@ -89,6 +90,7 @@ class GuidedManager:
 
     def __init__(self, projects_root: Path, base_registry: DefinitionRegistry):
         self.projects_root = projects_root.resolve()
+        install_grid()       # classic blocks may carry a dot-grid layout
         self.store = GuidedStore(self.projects_root / ".studio-library")
         # Book Format V2 binaries and manifests are deliberately isolated from
         # the established Guided V1 definition store.  This prevents a new
@@ -291,6 +293,7 @@ class GuidedManager:
             "categories": [self._with_activity(record) for record in records if record["kind"] == "category"],
             "templates": list(TEMPLATES),
             "built_in_icons": built_in_icons,
+            "grid_blocks": grid_blocks(),
             "diagnostics": dict(self.diagnostics),
         }
         try:
@@ -850,6 +853,64 @@ class GuidedManager:
                 "Generate a fresh prompt so the model receives the correct version.",
             )
         return package
+
+    def grid_preview(self, block_id: str, grid: Any) -> dict:
+        """A block's parts on the dot grid, and the package for its next version.
+
+        ``grid`` is a classic block's ``grid`` (parts to move) or an AI
+        block's whole ``dot_grid`` piece.  Nothing is saved: the returned
+        package goes through the ordinary Block Lab preview, print test and
+        approval.
+        """
+        from .block_grid import (check, dot_grid_nodes, merged, package_preview,
+                                 shape_problems, supports, svg)
+        from .block_packages import BlockPackageValidationError, validate_block_package
+        from .classic_blocks import CLASSIC_PREFIX, classic_package, fixtures
+
+        records = [record for record in self.store.list("block") if record["id"] == block_id]
+        classic = block_id.removeprefix(CLASSIC_PREFIX)
+        is_classic = block_id.startswith(CLASSIC_PREFIX) and supports(classic)
+        if records:
+            base = max(records, key=lambda record: record["version"])["spec"]
+        elif is_classic:
+            base = classic_package(classic)
+        else:
+            raise _error("grid_unsupported", "This block cannot use the dot grid.")
+        package = json.loads(json.dumps(base))
+        package["version"] = self.store.next_version("block", block_id)
+        result = {"id": block_id, "label": base.get("label", block_id), "problems": [],
+                  "examples": [], "version": package["version"]}
+        if is_classic:
+            problems = shape_problems(classic, grid)
+            if problems:
+                return {**result, "problems": problems}
+            samples = fixtures(classic)
+            result["examples"] = [{"name": name, "problems": check(classic, samples[name], grid),
+                                   "svg": svg(classic, samples[name], grid, dots=True)}
+                                  for name in ("normal", "maximum")]
+            package["layout"] = {**package["layout"], "grid": grid}
+        else:
+            nodes = list(dot_grid_nodes(package.get("layout")))
+            if not nodes:
+                raise _error("grid_unsupported", "This block does not use the dot grid.")
+            if not isinstance(grid, dict) or grid.get("type") != "dot_grid":
+                return {**result, "problems": ['The grid must be a dot_grid piece: '
+                                               '{"type": "dot_grid", "columns", "rows", "items"}.']}
+            nodes[0].clear()
+            nodes[0].update(grid)
+            icons, pictures, fonts = self._block_package_inventory()
+            try:
+                validate_block_package(package, available_icons=icons,
+                                       available_pictures=pictures, available_fonts=fonts)
+            except BlockPackageValidationError as exc:
+                layout_problems = [item.message for item in exc.diagnostics
+                                   if item.path.startswith("$.layout")]
+                if layout_problems or not package_preview(package):
+                    return {**result, "problems": layout_problems or
+                            [item.message for item in exc.diagnostics][:5]}
+            result["examples"] = package_preview(package)
+        result["package"] = json.dumps(package, ensure_ascii=False, indent=2)
+        return result
 
     def preview_block_package(self, payload: str | dict) -> dict:
         """Print-test a pasted package and return pictures of it; nothing is saved.

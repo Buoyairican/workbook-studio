@@ -426,6 +426,29 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             "The block was print-tested and saved.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/library/blocks/grid-font")
+    async def block_grid_font():
+        """The book font, so the dot-grid preview measures like the printed page."""
+        path = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "ComicNeue-Bold.ttf"
+        if not path.is_file():
+            raise StudioError("font_missing", "The book font is missing.")
+        return FileResponse(path, media_type="font/ttf", headers={"Cache-Control": "max-age=86400"})
+
+    @app.post("/api/library/blocks/grid")
+    async def block_grid_preview(request: Request):
+        """A classic block's parts on the dot grid, ready for a new version's preview."""
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        try:
+            body = json.loads(await _limited_body(request, 100_000))
+        except ValueError:
+            raise StudioError("invalid_grid", "The dot grid must be JSON.") from None
+        if not isinstance(body, dict) or not isinstance(body.get("id"), str) or "grid" not in body:
+            raise StudioError("invalid_grid", "Send the block id and its grid.")
+        result = await run_in_threadpool(manager.grid_preview, body["id"], body["grid"])
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
     @app.post("/api/library/blocks/preview")
     async def preview_block_package(request: Request):
         """Print-test a pasted package at every age and return its pictures."""
@@ -554,7 +577,8 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         except ValueError:
             raise StudioError("invalid_block_prompt_input", "Complete the Block Lab form.") from None
         expected = {"id", "label", "size", "goal", "trims"}
-        if not isinstance(body, dict) or set(body) != expected or not isinstance(body.get("trims"), list):
+        if (not isinstance(body, dict) or not expected <= set(body) <= expected | {"placement"}
+                or not isinstance(body.get("trims"), list)):
             raise StudioError("invalid_block_prompt_input", "Complete the Block Lab form.")
         assets = manager.block_lab_assets()
         next_version = manager.store.next_version("block", body.get("id", ""))
@@ -571,6 +595,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 fonts=[{key: item[key] for key in ("id", "version", "label", "keywords")
                         if key in item} for item in assets["fonts"]],
                 version=next_version, order=next_order,
+                placement=body.get("placement", "auto"),
             )
         except BlockPromptInputError as exc:
             raise StudioError("invalid_block_prompt_input", exc.message,

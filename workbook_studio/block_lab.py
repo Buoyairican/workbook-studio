@@ -256,12 +256,38 @@ def _json_contract(block_id: str, label: str, size: str, version: int,
     return json.dumps(skeleton, indent=2, ensure_ascii=False)
 
 
+PLACEMENTS = ("grid", "auto")
+
+def _grid_steps(size: str) -> list[str]:
+    from .block_grid import recommended, table_example
+
+    dots = recommended(size)
+    return [
+        "2. PLACE THE ACTIVITY ON THE DOT GRID. The layout is one dot_grid piece (see "
+        "dot_grid under STUDIO COMPONENTS): an invisible grid of dots, numbered from 1 at the "
+        "top left, where every part sits with its middle on \"at\": [column, row]. Sketch the "
+        "block on the dots first: where each word, picture, circle, box and line goes.",
+        f"   - Use exactly \"columns\": {dots['columns']} and \"rows\": {dots['rows']}. Studio "
+        f"chose them from this block's size ({size}) so the dots cover the whole block, about "
+        "evenly spaced; a grid of another shape leaves empty strips and is refused.",
+        "   - Leave at least half a dot between parts. Text and pictures may sit fully inside a "
+        "box or circle, never across its line. Lines and boxes make cells; put each cell's "
+        "text at the top of the cell and leave the rest empty for the child.",
+        "   - Give every text a width (in dots) that its longest maximum-fixture value fits; "
+        "long text shrinks, then splits onto two lines. Use index to place the items of an "
+        "array one by one, and give that array equal minItems and maxItems.",
+        "   - Writing space is a box (dashed for drawing) or a line for the child to write on.",
+        "   - Example for a one_third block (8 words in a table of cells, each with room to "
+        "draw): " + json.dumps(table_example(), separators=(",", ":")),
+    ]
+
+
 def build_block_ai_prompt(
         *, block_id: str, label: str, size: str, goal: str,
         trims: Iterable[str], icons: Iterable[Mapping[str, Any]] = (),
         pictures: Iterable[Mapping[str, Any]] = (),
         fonts: Iterable[Mapping[str, Any]] = (), version: int = 1,
-        order: int = 100,
+        order: int = 100, placement: str = "auto",
         ) -> str:
     """Return one complete prompt for an external code-capable model.
 
@@ -280,6 +306,11 @@ def build_block_ai_prompt(
         raise BlockPromptInputError("version", "Version must be a positive whole number.")
     if type(order) is not int or not 0 <= order <= 100_000:
         raise BlockPromptInputError("order", "Order must be a whole number from 0 to 100000.")
+    if placement not in PLACEMENTS:
+        raise BlockPromptInputError("placement", "Choose grid or auto placement.")
+    from .block_grid import install as install_grid
+
+    install_grid()                 # the dot_grid piece is listed with the components
     selected_trims = _selected_trims(trims)
     selected_icons = _asset_catalog(
         icons, "icons", maximum=MAX_PROMPT_ASSETS_PER_KIND,
@@ -323,8 +354,9 @@ def build_block_ai_prompt(
         "HOW TO DESIGN THIS BLOCK",
         "1. Put the child's instruction in a content field and name it in shell; Studio draws "
         "the frame and heading.",
-        "2. Build the activity from the STUDIO COMPONENTS below wherever one fits. Use the "
-        "basic layout primitives only to arrange components and text.",
+        *(_grid_steps(size) if placement == "grid" else [
+            "2. Build the activity from the STUDIO COMPONENTS below wherever one fits. Use the "
+            "basic layout primitives only to arrange components and text."]),
         "3. Give the child room to answer inside the block: writing_lines, handwriting_rows, "
         "letter_boxes, answer_box, draw_box, sort_columns, or empty framed boxes.",
         "4. Size the content limits (maxLength, maxItems, counts) so the maximum fixture fits "
@@ -523,6 +555,8 @@ def build_block_ai_prompt(
             block_id, label, size, version, order,
             selected_icons, selected_pictures, selected_fonts,
         ),
+        *(["In this block the layout is one dot_grid piece, not the example's stack (see "
+           "HOW TO DESIGN THIS BLOCK)."] if placement == "grid" else []),
         "",
         "Before responding, silently verify that every source and rule field exists, every used asset "
         "is declared at the exact installed version, all fixtures pass the schema, the maximum fixture "

@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from workbook_studio.block_grid import install as install_grid  # noqa: E402
+
+install_grid()            # the dot_grid piece is registered at run time
+
 from workbook_studio.block_components import COMPONENT_CSS, COMPONENT_TYPES  # noqa: E402
 from workbook_studio.block_packages import validate_block_package  # noqa: E402
 from workbook_studio.classic_blocks import classic_package, stylesheet  # noqa: E402
@@ -64,12 +68,37 @@ def _picture_card_example() -> tuple[dict, dict]:
     return payload, {"available_pictures": {("kit-cat", 1)}}
 
 
+def _dot_grid_example() -> tuple[dict, dict]:
+    from workbook_studio.block_grid import table_example
+
+    words = ["name", "gate", "vase", "rake", "late", "same", "cake", "face"]
+    payload = {
+        "schema_version": 2, "kind": "workbook-block", "id": "kit-dot-grid", "version": 1,
+        "label": "Kit Dot Grid", "order": 1, "size": "one_third",
+        "content_prompt": "Eight short words to draw.",
+        "content_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema",
+                           "type": "object", "additionalProperties": False,
+                           "required": ["words"],
+                           "properties": {"words": {"type": "array", "minItems": 8,
+                                                    "maxItems": 8,
+                                                    "items": {"type": "string", "minLength": 1,
+                                                              "maxLength": 8}}}},
+        "assets": {"icons": [], "fonts": []},
+        "layout": table_example("words", 8),
+        "rules": {"answer": {"type": "open_response", "text": "Answers will vary."},
+                  "assertions": []},
+        "fixtures": {name: {"words": words} for name in ("minimum", "normal", "maximum")},
+    }
+    return payload, {}
+
+
 def examples() -> dict[str, tuple[dict, dict]]:
     """component -> (package payload, extra validate_block_package arguments)."""
     starters = {item["id"]: item for item in starter_blocks()}
     result = {name: (starters[block], {}) for name, block in STARTER_EXAMPLE.items()}
     result["picture_card"] = _picture_card_example()
     result["classic_block"] = (classic_package("maze-path"), {})
+    result["dot_grid"] = _dot_grid_example()
     missing = sorted(COMPONENT_TYPES - set(result))
     if missing:
         raise SystemExit(f"no Component Kit example for: {', '.join(missing)}")

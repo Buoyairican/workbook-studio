@@ -19,7 +19,9 @@ import re
 from contextlib import contextmanager
 
 HOST = "https://studio-pictures.invalid"
-_DATA_IMAGE = re.compile(r'src="data:(image/(?:png|jpeg|gif|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)"')
+# src= on HTML images, href= on pictures placed on a dot grid (SVG <image>).
+_DATA_IMAGE = re.compile(
+    r'(src|href)="data:(image/(?:png|jpeg|gif|webp|svg\+xml));base64,([A-Za-z0-9+/=]+)"')
 _MIN_BYTES = 2048          # small images are cheaper to leave inline
 
 
@@ -47,17 +49,17 @@ class _Page:
         cache: dict[str, str] = {}
 
         def swap(match):
-            encoded = match.group(2)
+            encoded = match.group(3)
             if len(encoded) < _MIN_BYTES:
                 return match.group(0)
             address = cache.get(encoded)
             if address is None:
-                media = match.group(1)
+                media = match.group(2)
                 data = base64.b64decode(encoded)
                 name = hashlib.sha256(data).hexdigest()[:32] + "." + media.split("/")[1].split("+")[0]
                 self._assets[name] = (media, data)
                 address = cache[encoded] = f"{HOST}/{name}"
-            return f'src="{address}"'
+            return f'{match.group(1)}="{address}"'
 
         return _DATA_IMAGE.sub(swap, html)
 
