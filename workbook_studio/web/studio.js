@@ -1363,8 +1363,10 @@ function renderLibrary() {
   document.querySelectorAll('[data-format-v2-clone]').forEach((button) => button.addEventListener('click', () => {
     const item = v2Formats.find((entry) => refKeyValue(entry) === button.dataset.formatV2Clone);
     if (!item) return;
-    state.formatV2Wizard = {step:1, draft:formatDraftFromRecord(item)};
-    state.libraryNotice = `Editing a new protected version of ${recordLabel(item)}. Existing books and version ${recordRef(item)?.version} stay unchanged.`;
+    const draft = formatDraftFromRecord(item), upgraded = useNewestBlocks(draft);
+    state.formatV2Wizard = {step:1, draft};
+    state.libraryNotice = `Editing a new protected version of ${recordLabel(item)}. Existing books and version ${recordRef(item)?.version} stay unchanged.` +
+      (upgraded.length ? ` Switched to the newest blocks: ${upgraded.join(', ')}.` : '');
     renderLibrary(); $('#format-label')?.focus();
   }));
   document.querySelectorAll('[data-format-v2-enable]').forEach((button) => button.addEventListener('click', async () => {
@@ -1625,6 +1627,24 @@ async function activateFormatV2() {
     await loadLibrary(); await loadDefinitions();
   } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Run private print test & activate'; }
 }
+// A new format version starts from the newest saved version of each block,
+// so edited blocks reach the book without unticking and ticking by hand.
+function useNewestBlocks(draft) {
+  const newest = new Map();
+  for (const item of blocksForAge(draft)) {
+    const ref = recordRef(item);
+    if (ref && (!newest.has(ref.id) || recordRef(newest.get(ref.id)).version < ref.version)) newest.set(ref.id, item);
+  }
+  const upgraded = [];
+  draft.blocks = [...new Set(draft.blocks.map((key) => {
+    const [id, version] = key.split('@'), item = newest.get(id);
+    if (!item || recordRef(item).version <= Number(version)) return key;
+    upgraded.push(`${recordLabel(item)} v${version} → v${recordRef(item).version}`);
+    return refKeyValue(item);
+  }))];
+  if (upgraded.length) autoSelectResources(draft);
+  return upgraded;
+}
 function formatDraftFromRecord(record) {
   const draft = blankFormatV2Draft(), spec = record.spec || {}, ref = recordRef(record);
   draft.id = ref?.id || record.id || ''; draft.label = recordLabel(record); draft.description = spec.description || '';
@@ -1841,7 +1861,7 @@ async function openBlockInLibrary(id, version) {
   state.blockLabPrompt = ''; state.blockLabPackage = '';
   const note = version && version !== newest.version ? ` Your book uses v${version}; this starts from the newest, v${newest.version}.` : '';
   state.libraryError = '';
-  state.libraryNotice = `Editing a new version of ${newest.label}. The old version is protected.${note} After saving it, make a new version of your Book Format with it, then open your book and use Fork this book → Keep this book's pages.`;
+  state.libraryNotice = `Editing a new version of ${newest.label}. The old version is protected.${note} After saving it, click Create new version on your Book Format (it picks up the newest blocks by itself), then open your book and use Fork this book → Keep this book's pages.`;
   renderLibrary();
   $('#library-form input[name="label"]')?.focus();
   document.querySelector('.library-editor')?.scrollIntoView({behavior:'smooth', block:'start'});
