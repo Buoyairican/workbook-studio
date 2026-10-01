@@ -407,7 +407,7 @@ def test_an_unexpected_build_crash_shows_its_cause_and_keeps_the_trace(tmp_path,
     from workbook_studio.service import WorkbookService
 
     def crash(self, project, progress=None):
-        raise PermissionError("[WinError 32] The file is being used by another process: 'book.pdf'")
+        raise RuntimeError("The print browser closed before the PDF was saved")
 
     monkeypatch.setattr(WorkbookService, "validate_build", lambda self, project: None)
     monkeypatch.setattr(WorkbookService, "build_pdf", crash)
@@ -426,6 +426,31 @@ def test_an_unexpected_build_crash_shows_its_cause_and_keeps_the_trace(tmp_path,
             time.sleep(0.025)
     assert job["message"] == "The build stopped unexpectedly."
     details = "\n".join(job["error"]["details"])
-    assert "PermissionError" in details and "WinError 32" in details and "last-error.txt" in details
+    assert "RuntimeError: The print browser closed" in details and "last-error.txt" in details
     log = (root / "Crash_Book" / "out" / "last-error.txt").read_text(encoding="utf-8")
-    assert "Traceback" in log and "PermissionError" in log
+    assert "Traceback" in log and "RuntimeError" in log
+
+
+def test_a_locked_pdf_asks_to_close_it_instead_of_crashing(tmp_path, monkeypatch):
+    from workbook_studio.service import WorkbookService
+
+    def locked(self, project, progress=None):
+        raise PermissionError(13, "The process cannot access the file", "C:/books/out/book.pdf")
+
+    monkeypatch.setattr(WorkbookService, "validate_build", lambda self, project: None)
+    monkeypatch.setattr(WorkbookService, "build_pdf", locked)
+    with running_app(tmp_path / "books") as base:
+        token = request(base, "/api/session")[1]["token"]
+        values = {"niche": "number sense", "title": "Locked Book", "author": "A. Author",
+                  "audience": "ages 7-9", "pages": 24, "year": 2026}
+        request(base, "/api/projects", method="POST", data=values, token=token)
+        job_id = request(base, "/api/projects/Locked_Book/build", method="POST", token=token)[1]["job_id"]
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            job = request(base, f"/api/jobs/{job_id}")[1]
+            if job["state"] == "error":
+                break
+            time.sleep(0.025)
+    assert job["error"]["code"] == "file_in_use"
+    assert "book.pdf" in job["error"]["details"][0]
+    assert "Close the PDF" in job["error"]["details"][1]

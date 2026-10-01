@@ -962,6 +962,17 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 with job_lock:
                     jobs[job_id].update(state="error", error=exc.as_dict(),
                                         message=exc.message)
+            except PermissionError as exc:
+                # Windows locks a file while a PDF viewer (or OneDrive or an
+                # antivirus scan) has it open: say so instead of crashing.
+                where = f" ({Path(exc.filename).name})" if getattr(exc, "filename", None) else ""
+                message = "A file Studio needs is open in another program."
+                with job_lock:
+                    jobs[job_id].update(state="error", message=message, error={
+                        "code": "file_in_use", "message": message, "stage": "build",
+                        "details": [f"Windows would not let Studio write it{where}. This usually "
+                                    "means its PDF is open in a PDF viewer.",
+                                    "Close the PDF, then press Make print-ready PDF again."]})
             except Exception:
                 failure = _unexpected_error(service, project_id, "Build", "build")
                 with job_lock:
