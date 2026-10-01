@@ -301,7 +301,10 @@ def slim(path: Path) -> dict:
         else:
             slimmer.unlink(missing_ok=True)
     except Exception as exc:                 # never block a book over a smaller file
-        slimmer.unlink(missing_ok=True)
+        try:
+            slimmer.unlink(missing_ok=True)
+        except OSError:
+            pass                             # a locked leftover is harmless
         report["error"] = str(exc)
     return report
 
