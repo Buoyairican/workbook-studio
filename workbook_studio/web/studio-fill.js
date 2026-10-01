@@ -317,12 +317,13 @@ function fillBookForm(item) {
   const year = Math.round(Number(item.year));
   if (year >= 1900 && year <= 2100) set('year', year);
   if (item.promises) set('promises_text', Array.isArray(item.promises) ? item.promises.join('\n') : item.promises);
+  if (form.elements.namedItem('promises_text').value.trim()) $('#promises-fold').open = true;
   for (const [name, value] of Object.entries(item.details || {})) {
     const field = form.querySelector(`[data-detail-field="${CSS.escape(name)}"]`);
     if (field) field.value = value;
   }
   const empty = ['niche', 'title', 'author', 'audience'].filter((name) => !form.elements.namedItem(name).value.trim())
-    .map((name) => ({niche:'Book topic', title:'Book title', author:'Author name', audience:'Target age or grade'})[name]);
+    .map((name) => ({niche:'Topic', title:'Book title', author:'Author name', audience:'Age or grade'})[name]);
   if (empty.length) notes.push(`Still to type: ${empty.join(', ')}.`);
   setClaudeFillMessage('book', [`Filled ${item.title || 'the book'}. Check it, then press Create workbook.`, ...notes].join('\n'), notes.some((note) => note.includes('not active')));
 }
