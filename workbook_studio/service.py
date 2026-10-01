@@ -58,6 +58,9 @@ class WorkbookService:
         from .print_browser import install
 
         install()            # big picture books must not crash the print browser
+        from .block_grid import install as install_grid
+
+        install_grid()       # classic blocks may carry a dot-grid layout
         base_registry = registry or default_registry()
         self.guided_manager = None
         # project name -> (registry, file signature, snapshot); see snapshot().

@@ -1242,7 +1242,7 @@ function libraryEditor() {
   }
   if (kind === 'blocks') {
     const back = editingLibrary() ? '<button class="button button-small editor-back" id="library-clear" type="button">← Back to blocks</button>' : '';
-    return `<section class="card library-editor">${back}<span class="eyebrow">BLOCK LAB</span><h2>${draft.id && !draft.fromClaude ? 'Create a new protected version' : 'Create a block'}</h2><p>Saving creates an immutable version. Existing books stay pinned to their definitions.</p>${claudeFillBox('block')}<form id="library-form">${common}${blockLabEditor(spec)}</form></section>`;
+    return `<section class="card library-editor">${back}<span class="eyebrow">BLOCK LAB</span><h2>${draft.id && !draft.fromClaude ? 'Create a new protected version' : 'Create a block'}</h2><p>Saving creates an immutable version. Existing books stay pinned to their definitions.</p>${claudeFillBox('block')}${gridPanel(draft)}<form id="library-form">${common}${blockLabEditor(spec)}</form></section>`;
   }
   if (formatV2Catalog()) return formatV2WizardEditor();
   return `<section class="card library-editor"><span class="eyebrow">BOOK FORMAT BUILDER</span><h2>Book formats are unavailable</h2><p>Refresh the Library to load the current Book Format builder.</p></section>`;
@@ -1328,6 +1328,7 @@ function renderLibrary() {
     if (state.blockLabPreview) { state.blockLabPreview = null; $('#block-lab-preview').innerHTML = ''; }
   });
   bindFormatV2Wizard();
+  bindGridPanel();
   bindIconMaker();
   bindClaudeFill($('#main'));
   document.querySelectorAll('[data-library-clone]').forEach((button) => button.addEventListener('click', () => {

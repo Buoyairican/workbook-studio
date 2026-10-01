@@ -123,6 +123,10 @@ When the user pastes pages from Studio (a JSON batch, or pages from Edit pages) 
 ```
 Keep every page number, slot and block reference exactly as given, change only the content, and give each page all its slots. Answers go in order (each partner beside its word, word bank answers first, sort words group by group); Studio mixes them for print. For "Change X to Y" steps, each step changes the word made by the step before and X appears exactly once in it.
 
+## Moving the parts of a block (dot grid)
+
+Some classic blocks (now: Venn Sort) have an invisible dot grid. When the user pastes a grid from Studio Library → Blocks → Dot grid and says what to move, answer with only the new grid JSON in one code block. Each part sits with its middle on a dot, `"at": [column, row]`, counted from 1 at the top left, in steps of 0.25. Labels have `width` (dots) and `size` (small, medium or large); circles have `radius`; the word bank has `width`; `"lines": [{"from": [1, 3], "to": [12, 3]}]` adds dividing lines; `columns` and `rows` set the dots (4 to 24). Parts must not touch each other or a circle's line and must stay inside the dots; the two circles must overlap.
+
 ## Picture prompts
 
 - Use this template, changing only `<subject>`:

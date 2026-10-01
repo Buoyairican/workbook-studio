@@ -25,6 +25,7 @@ from .guided_runtime import GuidedBook, GuidedRuntime
 from .guided_store import GuidedStore
 from .format_v2_store import FormatV2Store
 from .models import StudioError
+from .block_grid import grid_blocks, install as install_grid
 
 
 TEMPLATES = (
@@ -89,6 +90,7 @@ class GuidedManager:
 
     def __init__(self, projects_root: Path, base_registry: DefinitionRegistry):
         self.projects_root = projects_root.resolve()
+        install_grid()       # classic blocks may carry a dot-grid layout
         self.store = GuidedStore(self.projects_root / ".studio-library")
         # Book Format V2 binaries and manifests are deliberately isolated from
         # the established Guided V1 definition store.  This prevents a new
@@ -291,6 +293,7 @@ class GuidedManager:
             "categories": [self._with_activity(record) for record in records if record["kind"] == "category"],
             "templates": list(TEMPLATES),
             "built_in_icons": built_in_icons,
+            "grid_blocks": grid_blocks(),
             "diagnostics": dict(self.diagnostics),
         }
         try:
@@ -850,6 +853,37 @@ class GuidedManager:
                 "Generate a fresh prompt so the model receives the correct version.",
             )
         return package
+
+    def grid_preview(self, block_id: str, grid: Any) -> dict:
+        """A classic block's parts on the dot grid, and the package for a new version.
+
+        Nothing is saved: the returned package goes through the ordinary
+        Block Lab preview, print test and approval.
+        """
+        from .block_grid import check, merged, shape_problems, supports, svg
+        from .classic_blocks import CLASSIC_PREFIX, classic_package, fixtures
+
+        records = [record for record in self.store.list("block") if record["id"] == block_id]
+        classic = block_id.removeprefix(CLASSIC_PREFIX)
+        if not block_id.startswith(CLASSIC_PREFIX) or not supports(classic):
+            raise _error("grid_unsupported", "This block cannot use the dot grid yet.")
+        base = (max(records, key=lambda record: record["version"])["spec"] if records
+                else classic_package(classic))
+        problems = shape_problems(classic, grid)
+        samples = fixtures(classic)
+        result = {"id": block_id, "label": base.get("label", block_id), "problems": problems,
+                  "grid": merged(classic, grid) if not problems else None, "examples": []}
+        if problems:
+            return result
+        for name in ("normal", "maximum"):
+            result["examples"].append({"name": name, "svg": svg(classic, samples[name], grid, dots=True),
+                                       "problems": check(classic, samples[name], grid)})
+        package = json.loads(json.dumps(base))
+        package["version"] = self.store.next_version("block", block_id)
+        package["layout"] = {**package["layout"], "grid": grid}
+        result["package"] = json.dumps(package, ensure_ascii=False, indent=2)
+        result["version"] = package["version"]
+        return result
 
     def preview_block_package(self, payload: str | dict) -> dict:
         """Print-test a pasted package and return pictures of it; nothing is saved.
