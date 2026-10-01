@@ -219,8 +219,9 @@ function fillFormatForm(item) {
   draft.id = fillSlug(item.id || item.format_id || item.name);
   draft.label = fillText(item.name || item.label);
   draft.description = fillText(item.description || item.kind || item.what_kind);
-  draft.page.age_band = fillAgeBand(item.age || item.reader_age || item.age_band) || '7-9';
-  if (!fillAgeBand(item.age || item.reader_age || item.age_band)) notes.push('No reader age in the code, so ages 7-9 is chosen.');
+  const age = fillAgeBand(item.age || item.reader_age || item.age_band);
+  draft.page.age_band = age || '7-9';
+  if (!age) notes.push('No reader age in the code, so ages 7-9 is chosen.');
   const trims = fillTrims(item.print_sizes || item.trims || item.print_size || item.trim);
   if (trims.length) draft.trims = trims;
 

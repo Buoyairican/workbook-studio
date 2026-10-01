@@ -447,6 +447,9 @@ ITEM_FIELDS: dict[str, tuple[set[str], set[str]]] = {
     "line": ({"from", "to", "dashed"}, {"from", "to"}),
 }
 
+# The field holding a text, picture or icon item's own value, used instead of ``source``.
+_LITERAL_FIELDS = {"text": "literal", "picture": "picture", "icon": "icon"}
+
 HELP = ("{type, columns, rows, items}: place every part exactly on an invisible grid of dots, "
         "columns across and rows down (Studio gives the numbers for each block size: full "
         "12 x 18, one_third 16 x 6, one_fifth 18 x 3), numbered from 1 at the top left. Each item "
@@ -527,10 +530,10 @@ def _validate_dot_grid(node: dict, path: str, ctx) -> None:
 
 
 def _validate_value(kind: str, item: dict, where: str, ctx) -> None:
-    """Where a text, picture or icon item gets its value, checked against the schema."""
+    """Where a text, word bank, picture or icon item gets its value, checked against the schema."""
     if kind in ("circle", "box", "line"):
         return
-    literal = {"text": "literal", "picture": "picture", "icon": "icon"}.get(kind)
+    literal = _LITERAL_FIELDS.get(kind)
     has_literal, has_source = literal in item if literal else False, "source" in item
     if kind != "words" and has_literal == has_source:
         ctx.add("component.dot_grid", where,
@@ -616,7 +619,7 @@ def _dot_grid_parts(node: dict, value: Callable[[dict], Any]) -> tuple[list[dict
 
 def _values(lookup: Callable[[str], Any]) -> Callable[[dict], Any]:
     def value(item: dict) -> Any:
-        literal = {"text": "literal", "picture": "picture", "icon": "icon"}.get(item["kind"])
+        literal = _LITERAL_FIELDS.get(item["kind"])
         if literal and literal in item:
             return item[literal]
         try:

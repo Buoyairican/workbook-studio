@@ -35,6 +35,8 @@ def _unfenced(payload: str) -> str:
 
 
 ASSETS = Path(__file__).resolve().parent / "web"
+# Library URLs name a kind in the plural; any other name is passed on unchanged.
+_LIBRARY_KINDS = {"icons": "icon", "blocks": "block", "categories": "category"}
 
 
 async def _limited_body(request: Request, maximum: int) -> bytes:
@@ -45,6 +47,45 @@ async def _limited_body(request: Request, maximum: int) -> bytes:
             raise HTTPException(status_code=413, detail="The request is too large.")
         value.extend(chunk)
     return bytes(value)
+
+
+async def _json_body(request: Request, maximum: int, code: str, message: str):
+    """Read a capped JSON request; a body that is not JSON is refused as ``code``."""
+    try:
+        return json.loads(await _limited_body(request, maximum))
+    except ValueError:
+        raise StudioError(code, message) from None
+
+
+async def _enabled_flag(request: Request, code: str) -> bool:
+    """The ``{"enabled": true or false}`` body of a Library on/off switch."""
+    body = await _json_body(request, 256, code, "Choose enabled or disabled.")
+    if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
+        raise StudioError(code, "Choose enabled or disabled.")
+    return body["enabled"]
+
+
+def _selected_items(body) -> list | None:
+    """The 1 to 2000 ``{"id", "version"}`` items of a bulk removal, or None."""
+    items = body.get("items") if isinstance(body, dict) else None
+    if (not isinstance(items, list) or not 1 <= len(items) <= 2000
+            or any(not isinstance(item, dict) or set(item) != {"id", "version"}
+                   or not isinstance(item["id"], str) or type(item["version"]) is not int
+                   for item in items)):
+        return None
+    return items
+
+
+def _remove_each(items: list, remove) -> dict:
+    """Remove the items one by one; one that cannot go is reported, not fatal."""
+    removed, failed = [], []
+    for item in items:
+        try:
+            remove(item["id"], item["version"])
+            removed.append(item)
+        except StudioError as exc:
+            failed.append({**item, "message": " ".join((exc.message, *exc.details))})
+    return {"removed": removed, "failed": failed}
 
 
 def _snapshot_data(project: ProjectSnapshot) -> dict:
@@ -78,6 +119,14 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     jobs: dict[str, dict] = {}
     cancellations: dict[str, threading.Event] = {}
     job_lock = threading.Lock()
+
+    def active_job(project_id: str) -> str | None:
+        """This book's queued or running job, if any; call it holding ``job_lock``."""
+        for job_id, job in jobs.items():
+            if job["project_id"] == project_id and job["state"] in ("queued", "running"):
+                return job_id
+        return None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         service.warm_up()      # check every book now, before the first click
@@ -165,6 +214,14 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 service.reload_guided_registry()
         return await run_in_threadpool(run)
 
+    def library_manager(library: str = "Studio"):
+        """The Library's manager; a session without one refuses all Library work."""
+        manager = service.guided_manager
+        if manager is None:
+            raise StudioError("library_unavailable",
+                              f"The {library} Library is unavailable in this session.")
+        return manager
+
     @app.get("/api/library/activity")
     def library_activity():
         now = time.time()
@@ -245,21 +302,15 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.get("/api/library")
     def library():
-        if service.guided_manager is None:
-            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
-        return JSONResponse(service.guided_manager.catalog(),
+        return JSONResponse(library_manager("Guided").catalog(),
                             headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/{kind}")
     async def publish_library_definition(kind: str, request: Request):
-        kind = {"icons": "icon", "blocks": "block", "categories": "category"}.get(kind, kind)
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 1_000_000))
-        except ValueError:
-            raise StudioError("invalid_library_definition", "Check the definition and try again.") from None
+        kind = _LIBRARY_KINDS.get(kind, kind)
+        manager = library_manager("Guided")
+        body = await _json_body(request, 1_000_000, "invalid_library_definition",
+                                "Check the definition and try again.")
         if (not isinstance(body, dict) or set(body) != {"id", "label", "spec"}
                 or not isinstance(body["id"], str)
                 or not isinstance(body["label"], str)
@@ -277,13 +328,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.post("/api/library/icons/bulk")
     async def publish_bulk_library_icons(request: Request):
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 4_000_000))
-        except ValueError:
-            raise StudioError("invalid_bulk_icon", "The selected icons could not be read.") from None
+        manager = library_manager("Guided")
+        body = await _json_body(request, 4_000_000, "invalid_bulk_icon",
+                                "The selected icons could not be read.")
         if (not isinstance(body, dict) or set(body) != {"files", "license", "attribution", "source"}
                 or not isinstance(body.get("files"), list)):
             raise StudioError("invalid_bulk_icon", "Choose icons and complete their shared details.")
@@ -296,13 +343,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/pictures/bulk")
     async def publish_bulk_library_pictures(request: Request):
         """Import transparent PNG workbook pictures as immutable assets."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 64 * 1024 * 1024))
-        except (ValueError, UnicodeError, json.JSONDecodeError):
-            raise StudioError("invalid_bulk_picture", "The selected pictures could not be read.") from None
+        manager = library_manager()
+        body = await _json_body(request, 64 * 1024 * 1024, "invalid_bulk_picture",
+                                "The selected pictures could not be read.")
         if (not isinstance(body, dict)
                 or set(body) != {"files", "license", "attribution", "source"}
                 or not isinstance(body.get("files"), list)):
@@ -322,9 +365,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.get("/api/library/pictures/{definition_id}/{version}/preview")
     async def preview_library_picture(definition_id: str, version: int):
         """Return one verified normalized PNG without exposing storage paths."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         record = await run_in_threadpool(
             manager.format_store.get, "asset", definition_id, version,
         )
@@ -348,57 +389,29 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/pictures/{definition_id}/{version}/enabled")
     async def set_library_picture_enabled(definition_id: str, version: int,
                                           request: Request):
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 256))
-        except ValueError:
-            raise StudioError("invalid_picture_state", "Choose enabled or disabled.") from None
-        if (not isinstance(body, dict) or set(body) != {"enabled"}
-                or type(body.get("enabled")) is not bool):
-            raise StudioError("invalid_picture_state", "Choose enabled or disabled.")
+        manager = library_manager()
+        enabled = await _enabled_flag(request, "invalid_picture_state")
         record = await then_reload(
             manager.set_picture_enabled,
-            definition_id, version, body["enabled"],
+            definition_id, version, enabled,
         )
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/library/pictures/bulk-delete")
     async def delete_library_pictures(request: Request):
         """Remove many pictures; each one still passes the in-use checks."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 200_000))
-        except ValueError:
-            raise StudioError("invalid_picture_selection", "Choose the pictures to remove.") from None
-        items = body.get("items") if isinstance(body, dict) else None
-        if (not isinstance(items, list) or not 1 <= len(items) <= 2000
-                or any(not isinstance(item, dict) or set(item) != {"id", "version"}
-                       or not isinstance(item["id"], str) or type(item["version"]) is not int
-                       for item in items)):
+        manager = library_manager()
+        body = await _json_body(request, 200_000, "invalid_picture_selection",
+                                "Choose the pictures to remove.")
+        items = _selected_items(body)
+        if items is None:
             raise StudioError("invalid_picture_selection", "Choose the pictures to remove.")
-
-        def remove_all():
-            removed, failed = [], []
-            for item in items:
-                try:
-                    manager.delete_picture(item["id"], item["version"])
-                    removed.append(item)
-                except StudioError as exc:
-                    failed.append({**item, "message": " ".join((exc.message, *exc.details))})
-            return {"removed": removed, "failed": failed}
-
-        result = await then_reload(remove_all)
+        result = await then_reload(_remove_each, items, manager.delete_picture)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/library/pictures/{definition_id}/{version}")
     async def delete_library_picture(definition_id: str, version: int):
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         removed = await then_reload(
             manager.delete_picture, definition_id, version,
         )
@@ -406,13 +419,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.post("/api/library/blocks/import-package")
     async def import_block_package(request: Request):
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 600_000))
-        except ValueError:
-            raise StudioError("invalid_block_package", "Paste one complete block package.") from None
+        manager = library_manager()
+        body = await _json_body(request, 600_000, "invalid_block_package",
+                                "Paste one complete block package.")
         approved = body.get("approved_fingerprint") if isinstance(body, dict) else None
         if (not isinstance(body, dict)
                 or set(body) - {"approved_fingerprint"} != {"package"}
@@ -437,13 +446,8 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/blocks/grid")
     async def block_grid_preview(request: Request):
         """A classic block's parts on the dot grid, ready for a new version's preview."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 100_000))
-        except ValueError:
-            raise StudioError("invalid_grid", "The dot grid must be JSON.") from None
+        manager = library_manager()
+        body = await _json_body(request, 100_000, "invalid_grid", "The dot grid must be JSON.")
         if not isinstance(body, dict) or not isinstance(body.get("id"), str) or "grid" not in body:
             raise StudioError("invalid_grid", "Send the block id and its grid.")
         result = await run_in_threadpool(manager.grid_preview, body["id"], body["grid"])
@@ -452,13 +456,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/blocks/preview")
     async def preview_block_package(request: Request):
         """Print-test a pasted package at every age and return its pictures."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 600_000))
-        except ValueError:
-            raise StudioError("invalid_block_package", "Paste one complete block package.") from None
+        manager = library_manager()
+        body = await _json_body(request, 600_000, "invalid_block_package",
+                                "Paste one complete block package.")
         if not isinstance(body, dict) or set(body) != {"package"} or not isinstance(body["package"], str):
             raise StudioError("invalid_block_package", "Paste one complete block package.")
         result = await library_task(
@@ -470,9 +470,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/blocks/starter-pack")
     async def install_starter_blocks():
         """Add Studio's ready-made blocks, each after its own print test."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         result = await library_task(
             "starter-pack", "Adding starter blocks", manager.install_starter_blocks,
             "The starter blocks were tested and added.")
@@ -481,9 +479,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/blocks/classic-pack")
     async def install_classic_blocks():
         """Add the original engine's classic blocks, each after its own print test."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         result = await library_task(
             "classic-pack", "Adding classic blocks", manager.install_classic_blocks,
             "The classic blocks were tested and added.")
@@ -494,9 +490,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         """Retest every item marked "Needs retest": blocks, icons, or Book
         Formats (formats retest the icons and blocks they need first).  One
         failure never stops the rest; the summary names each failure."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         if kind not in ("blocks", "icons", "formats"):
             raise StudioError("invalid_library_kind", "Choose blocks, icons or formats.")
         steps = {"icons": ("icons",), "blocks": ("blocks",),
@@ -555,9 +549,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/blocks/{definition_id}/{version}/retest")
     async def retest_block_package(definition_id: str, version: int):
         """Re-run the private fit test without changing the saved block version."""
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         record = await library_task(
             f"block-retest:{definition_id}@{version}",
             f"The print test of block {definition_id} v{version}",
@@ -569,13 +561,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     async def create_block_package_prompt(request: Request):
         from .block_lab import BlockPromptInputError, build_block_ai_prompt
 
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 16_000))
-        except ValueError:
-            raise StudioError("invalid_block_prompt_input", "Complete the Block Lab form.") from None
+        manager = library_manager()
+        body = await _json_body(request, 16_000, "invalid_block_prompt_input",
+                                "Complete the Block Lab form.")
         expected = {"id", "label", "size", "goal", "trims"}
         if (not isinstance(body, dict) or not expected <= set(body) <= expected | {"placement"}
                 or not isinstance(body.get("trims"), list)):
@@ -615,14 +603,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             AssetDependencyError, AssetValidationError, MAX_FONT_BYTES,
         )
 
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         definition_id = request.query_params.get("id", "")
         label = request.query_params.get("label", "")
         raw = await _limited_body(request, MAX_FONT_BYTES)
-        if len(raw) > MAX_FONT_BYTES:
-            raise HTTPException(status_code=413, detail="The font is larger than 10 MiB.")
         try:
             record = await run_in_threadpool(
                 manager.format_store.import_font, definition_id, label, raw,
@@ -639,15 +623,11 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         """Import one raw, exact-trim, static PDF title page for Book Format V2."""
         from .format_v2_assets import AssetValidationError, MAX_TITLE_PDF_BYTES
 
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         definition_id = request.query_params.get("id", "")
         label = request.query_params.get("label", "")
         trim = request.query_params.get("trim", "")
         raw = await _limited_body(request, MAX_TITLE_PDF_BYTES)
-        if len(raw) > MAX_TITLE_PDF_BYTES:
-            raise HTTPException(status_code=413, detail="The title PDF is larger than 20 MiB.")
         try:
             record = await run_in_threadpool(
                 manager.format_store.import_title_pdf,
@@ -662,14 +642,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         """Validate and privately prove a complete Book Format before activation."""
         from .format_v2_schema import FormatV2ValidationError
 
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            raw = await _limited_body(request, 1_000_000)
-            body = json.loads(raw)
-        except (ValueError, UnicodeError, json.JSONDecodeError):
-            raise StudioError("invalid_book_format_v2", "Complete the Book Format wizard.") from None
+        manager = library_manager()
+        body = await _json_body(request, 1_000_000, "invalid_book_format_v2",
+                                "Complete the Book Format wizard.")
         if (not isinstance(body, dict) or set(body) != {"id", "label", "spec"}
                 or not isinstance(body.get("id"), str)
                 or not isinstance(body.get("label"), str)
@@ -696,29 +671,20 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/v2/formats/{definition_id}/{version}/enabled")
     async def set_format_v2_enabled(definition_id: str, version: int,
                                     request: Request):
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 256))
-        except ValueError:
-            raise StudioError("invalid_library_state", "Choose enabled or disabled.") from None
-        if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
-            raise StudioError("invalid_library_state", "Choose enabled or disabled.")
+        manager = library_manager()
+        enabled = await _enabled_flag(request, "invalid_library_state")
         record = await library_task(
             f"format-enable:{definition_id}@{version}",
-            f"{'Testing' if body['enabled'] else 'Disabling'} Book Format {definition_id} v{version}",
+            f"{'Testing' if enabled else 'Disabling'} Book Format {definition_id} v{version}",
             functools.partial(manager.set_format_v2_enabled,
-                              definition_id, version, body["enabled"]),
+                              definition_id, version, enabled),
             f"Book Format {definition_id} v{version} was "
-            f"{'tested and activated' if body['enabled'] else 'disabled'}.")
+            f"{'tested and activated' if enabled else 'disabled'}.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/library/v2/formats/{definition_id}/{version}")
     async def delete_format_v2(definition_id: str, version: int):
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         removed = await then_reload(
             manager.delete_format_v2, definition_id, version,
         )
@@ -729,25 +695,18 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/library/{kind}/{definition_id}/{version}/enabled")
     async def set_library_enabled(kind: str, definition_id: str, version: int,
                                   request: Request):
-        kind = {"icons": "icon", "blocks": "block", "categories": "category"}.get(kind, kind)
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 256))
-        except ValueError:
-            raise StudioError("invalid_library_state", "Choose enabled or disabled.") from None
-        if not isinstance(body, dict) or set(body) != {"enabled"} or type(body["enabled"]) is not bool:
-            raise StudioError("invalid_library_state", "Choose enabled or disabled.")
+        kind = _LIBRARY_KINDS.get(kind, kind)
+        manager = library_manager("Guided")
+        enabled = await _enabled_flag(request, "invalid_library_state")
         def set_enabled():
             try:
-                return manager.set_enabled(kind, definition_id, version, body["enabled"])
+                return manager.set_enabled(kind, definition_id, version, enabled)
             except (ValueError, TypeError) as exc:
                 raise StudioError("invalid_library_definition", "This definition needs correction.",
                                   details=(str(exc),)) from None
         record = await library_task(
             f"enable:{kind}:{definition_id}@{version}",
-            f"{'Testing' if body['enabled'] else 'Disabling'} {definition_id} v{version}",
+            f"{'Testing' if enabled else 'Disabling'} {definition_id} v{version}",
             set_enabled, f"{definition_id} v{version} was updated.")
         return JSONResponse(record, headers={"Cache-Control": "no-store"})
 
@@ -755,39 +714,19 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     async def delete_library_definitions(kind: str, request: Request):
         """Remove many icons or blocks; each one still passes the in-use checks."""
         kind = {"icons": "icon", "blocks": "block"}.get(kind)
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
-        try:
-            body = json.loads(await _limited_body(request, 200_000))
-        except ValueError:
-            raise StudioError("invalid_library_selection", "Choose the items to remove.") from None
-        items = body.get("items") if isinstance(body, dict) else None
-        if (kind is None or not isinstance(items, list) or not 1 <= len(items) <= 2000
-                or any(not isinstance(item, dict) or set(item) != {"id", "version"}
-                       or not isinstance(item["id"], str) or type(item["version"]) is not int
-                       for item in items)):
+        manager = library_manager()
+        body = await _json_body(request, 200_000, "invalid_library_selection",
+                                "Choose the items to remove.")
+        items = _selected_items(body)
+        if kind is None or items is None:
             raise StudioError("invalid_library_selection", "Choose the items to remove.")
-
-        def remove_all():
-            removed, failed = [], []
-            for item in items:
-                try:
-                    manager.delete(kind, item["id"], item["version"])
-                    removed.append(item)
-                except StudioError as exc:
-                    failed.append({**item, "message": " ".join((exc.message, *exc.details))})
-            return {"removed": removed, "failed": failed}
-
-        result = await then_reload(remove_all)
+        result = await then_reload(_remove_each, items, functools.partial(manager.delete, kind))
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.delete("/api/library/{kind}/{definition_id}/{version}")
     def delete_library_definition(kind: str, definition_id: str, version: int):
-        kind = {"icons": "icon", "blocks": "block", "categories": "category"}.get(kind, kind)
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Guided Library is unavailable in this session.")
+        kind = _LIBRARY_KINDS.get(kind, kind)
+        manager = library_manager("Guided")
         deleted = manager.delete(kind, definition_id, version)
         service.reload_guided_registry()
         return {"deleted": deleted}
@@ -801,10 +740,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.post("/api/settings/anthropic-key")
     async def set_key(request: Request):
-        try:
-            body = json.loads(await _limited_body(request, 8192))
-        except ValueError:
-            raise StudioError("invalid_api_key", "Enter a valid API key.") from None
+        body = await _json_body(request, 8192, "invalid_api_key", "Enter a valid API key.")
         if not isinstance(body, dict):
             raise StudioError("invalid_api_key", "Enter a valid API key.")
         credential_store.set(body.get("key"))
@@ -823,10 +759,8 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     async def save_ai_settings(request: Request):
         from . import ai_providers
 
-        try:
-            body = json.loads(await _limited_body(request, 16_384))
-        except ValueError:
-            body = None
+        body = await _json_body(request, 16_384, "invalid_provider",
+                                "Choose an AI provider from the list.")
         if not isinstance(body, dict) or not isinstance(body.get("provider"), str):
             raise StudioError("invalid_provider", "Choose an AI provider from the list.")
         provider = body["provider"]
@@ -866,8 +800,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.delete("/api/projects/{project_id}")
     def delete_project(project_id: str):
         with job_lock:
-            if any(job["project_id"] == project_id and job["state"] in ("queued", "running")
-                   for job in jobs.values()):
+            if active_job(project_id) is not None:
                 raise StudioError("project_busy",
                                   "This book is building or writing right now. Wait for it to "
                                   "finish, or stop it, then delete it.")
@@ -876,10 +809,8 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.post("/api/projects/{project_id}/fork")
     async def fork_project(project_id: str, request: Request):
-        try:
-            body = json.loads(await _limited_body(request, 4096))
-        except ValueError:
-            raise StudioError("invalid_book_details", "Choose a category for the new version.") from None
+        body = await _json_body(request, 4096, "invalid_book_details",
+                                "Choose a category for the new version.")
         if (not isinstance(body, dict)
                 or not {"category_id", "category_version"} <= set(body)
                 or not set(body) <= {"category_id", "category_version", "keep_content"}
@@ -889,8 +820,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             raise StudioError("invalid_book_details", "Choose a category for the new version.")
         if body.get("keep_content"):
             with job_lock:
-                if any(job["project_id"] == project_id and job["state"] in ("queued", "running")
-                       for job in jobs.values()):
+                if active_job(project_id) is not None:
                     raise StudioError("project_busy", "This book is building or writing right "
                                       "now. Wait for it to finish, then fork it.")
             snapshot, report = await run_in_threadpool(
@@ -915,10 +845,8 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/projects/{project_id}/answers/{stage}")
     async def accept(project_id: str, stage: str, request: Request,
                      batch_number: int | None = None):
-        try:
-            body = json.loads(await _limited_body(request, 16_000_000))
-        except ValueError:
-            raise StudioError("invalid_json", "Paste one complete JSON answer.") from None
+        body = await _json_body(request, 16_000_000, "invalid_json",
+                                "Paste one complete JSON answer.")
         if not isinstance(body, dict) or not isinstance(body.get("text"), str):
             raise StudioError("invalid_json", "Paste one complete JSON answer.")
         return _snapshot_data(service.accept_response(
@@ -942,21 +870,15 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     @app.post("/api/projects/{project_id}/repair/batches/{batch_number}")
     async def revise_repair_batch(project_id: str, batch_number: int,
                                   request: Request):
-        try:
-            body = json.loads(await _limited_body(request, 16_000_000))
-        except ValueError:
-            raise StudioError(
-                "invalid_repair_request", "Paste one complete JSON batch and try again.",
-            ) from None
+        body = await _json_body(request, 16_000_000, "invalid_repair_request",
+                                "Paste one complete JSON batch and try again.")
         if (not isinstance(body, dict) or not isinstance(body.get("text"), str)
                 or not isinstance(body.get("expected_sha256"), str)):
             raise StudioError(
                 "invalid_repair_request", "Paste one complete JSON batch and try again.",
             )
         with job_lock:
-            if any(job["project_id"] == project_id and job["state"] in (
-                "queued", "running",
-            ) for job in jobs.values()):
+            if active_job(project_id) is not None:
                 raise StudioError(
                     "repair_busy", "Wait for the current job to finish before revising pages.",
                 )
@@ -971,11 +893,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
     def start_build(project_id: str):
         service.validate_build(project_id)
         with job_lock:
-            for job_id, job in jobs.items():
-                if job["project_id"] == project_id and job["state"] in (
-                    "queued", "running",
-                ):
-                    return {"job_id": job_id}
+            running = active_job(project_id)
+            if running is not None:
+                return {"job_id": running}
             job_id = uuid.uuid4().hex
             jobs[job_id] = {
                 "project_id": project_id, "state": "queued",
@@ -1000,7 +920,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 with job_lock:
                     jobs[job_id].update(state="error", error=exc.as_dict(),
                                         message=exc.message)
-            except Exception as exc:
+            except Exception:
                 with job_lock:
                     jobs[job_id].update(
                         state="error", message="The build stopped unexpectedly.",
@@ -1014,10 +934,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.post("/api/projects/{project_id}/generate")
     async def start_generation(project_id: str, request: Request):
-        try:
-            body = json.loads(await _limited_body(request, 256))
-        except ValueError:
-            raise StudioError("unsupported_stage", "Choose a valid generation step.") from None
+        body = await _json_body(request, 256, "unsupported_stage", "Choose a valid generation step.")
         selected = body.get("stage") if isinstance(body, dict) else None
         if selected not in ("all", "blocks", "plan", "intro", "content", "build"):
             raise StudioError("unsupported_stage", "Choose a valid generation step.")
@@ -1034,11 +951,9 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 "api_key_required", "Save an API key in API settings before generating."
             )
         with job_lock:
-            for job_id, job in jobs.items():
-                if job["project_id"] == project_id and job["state"] in (
-                    "queued", "running",
-                ):
-                    return {"job_id": job_id}
+            running = active_job(project_id)
+            if running is not None:
+                return {"job_id": running}
             job_id = uuid.uuid4().hex
             stop = threading.Event()
             cancellations[job_id] = stop
@@ -1128,8 +1043,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         return body
 
     def _refuse_while_busy(project_id: str) -> None:
-        if any(job["project_id"] == project_id and job["state"] in ("queued", "running")
-               for job in jobs.values()):
+        if active_job(project_id) is not None:
             raise StudioError("book_busy", "This book is building or writing right now. Wait "
                               "for it to finish, then change its pages.")
 
@@ -1195,10 +1109,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.post("/api/projects/{project_id}/promises")
     async def save_promises(project_id: str, request: Request):
-        try:
-            body = json.loads(await _limited_body(request, 20_000))
-        except ValueError:
-            raise StudioError("invalid_promises", "Check the book promises.") from None
+        body = await _json_body(request, 20_000, "invalid_promises", "Check the book promises.")
         if not isinstance(body, dict) or not isinstance(body.get("text"), str):
             raise StudioError("invalid_promises", "Check the book promises.")
         return JSONResponse(service.save_promises(project_id, body["text"]),
@@ -1216,8 +1127,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
         raw = await _limited_body(request, MAX_TITLE_PDF_BYTES)
         with job_lock:
-            if any(job["project_id"] == project_id and job["state"] in ("queued", "running")
-                   for job in jobs.values()):
+            if active_job(project_id) is not None:
                 raise StudioError("repair_busy",
                                   "Wait for the PDF to finish before changing the title page.")
         status = await run_in_threadpool(service.save_title_pdf, project_id, raw)
@@ -1277,9 +1187,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         """Write the Claude Project files next to the books folder and open it."""
         from .project_export import export
 
-        manager = service.guided_manager
-        if manager is None:
-            raise StudioError("library_unavailable", "The Studio Library is unavailable in this session.")
+        manager = library_manager()
         try:
             folder = export(manager=manager)
         except OSError as exc:
