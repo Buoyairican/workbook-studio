@@ -54,7 +54,7 @@ function editNotice() {
   const next = !saved.build ? 'Make a new PDF when your changes are done.'
     : building ? 'Making your new PDF now…'
     : state.current?.latest_pdf ? 'Your new PDF is ready above; it replaced the old one.'
-    : 'Make the new PDF in the last production step below.';
+    : 'Make the new PDF in the Make the print PDF step above.';
   return `Saved batch ${saved.batch}: ${pages} changed. ${next}`;
 }
 
