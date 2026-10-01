@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from workbook_studio.block_grid import install as install_grid  # noqa: E402
+
+install_grid()            # the dot_grid piece is registered at run time
+
 from workbook_studio.block_components import COMPONENT_CSS, COMPONENT_TYPES  # noqa: E402
 from workbook_studio.block_packages import validate_block_package  # noqa: E402
 from workbook_studio.classic_blocks import classic_package, stylesheet  # noqa: E402
@@ -64,12 +68,39 @@ def _picture_card_example() -> tuple[dict, dict]:
     return payload, {"available_pictures": {("kit-cat", 1)}}
 
 
+def _dot_grid_example() -> tuple[dict, dict]:
+    words = ["name", "gate", "vase", "rake"]
+    items = [{"kind": "box", "at": [6.5, 3], "width": 12, "height": 5}]
+    items += [{"kind": "line", "from": [x, 0.5], "to": [x, 5.5]} for x in (3.5, 6.5, 9.5)]
+    items += [{"kind": "text", "at": [2 + 3 * index, 1.25], "width": 2.5, "source": "words",
+               "index": index} for index in range(4)]
+    payload = {
+        "schema_version": 2, "kind": "workbook-block", "id": "kit-dot-grid", "version": 1,
+        "label": "Kit Dot Grid", "order": 1, "size": "one_third",
+        "content_prompt": "Four short words to draw.",
+        "content_schema": {"$schema": "https://json-schema.org/draft/2020-12/schema",
+                           "type": "object", "additionalProperties": False,
+                           "required": ["words"],
+                           "properties": {"words": {"type": "array", "minItems": 4,
+                                                    "maxItems": 4,
+                                                    "items": {"type": "string", "minLength": 1,
+                                                              "maxLength": 8}}}},
+        "assets": {"icons": [], "fonts": []},
+        "layout": {"type": "dot_grid", "columns": 12, "rows": 5, "items": items},
+        "rules": {"answer": {"type": "open_response", "text": "Answers will vary."},
+                  "assertions": []},
+        "fixtures": {name: {"words": words} for name in ("minimum", "normal", "maximum")},
+    }
+    return payload, {}
+
+
 def examples() -> dict[str, tuple[dict, dict]]:
     """component -> (package payload, extra validate_block_package arguments)."""
     starters = {item["id"]: item for item in starter_blocks()}
     result = {name: (starters[block], {}) for name, block in STARTER_EXAMPLE.items()}
     result["picture_card"] = _picture_card_example()
     result["classic_block"] = (classic_package("maze-path"), {})
+    result["dot_grid"] = _dot_grid_example()
     missing = sorted(COMPONENT_TYPES - set(result))
     if missing:
         raise SystemExit(f"no Component Kit example for: {', '.join(missing)}")

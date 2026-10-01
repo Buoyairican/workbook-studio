@@ -577,7 +577,8 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
         except ValueError:
             raise StudioError("invalid_block_prompt_input", "Complete the Block Lab form.") from None
         expected = {"id", "label", "size", "goal", "trims"}
-        if not isinstance(body, dict) or set(body) != expected or not isinstance(body.get("trims"), list):
+        if (not isinstance(body, dict) or not expected <= set(body) <= expected | {"placement"}
+                or not isinstance(body.get("trims"), list)):
             raise StudioError("invalid_block_prompt_input", "Complete the Block Lab form.")
         assets = manager.block_lab_assets()
         next_version = manager.store.next_version("block", body.get("id", ""))
@@ -594,6 +595,7 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 fonts=[{key: item[key] for key in ("id", "version", "label", "keywords")
                         if key in item} for item in assets["fonts"]],
                 version=next_version, order=next_order,
+                placement=body.get("placement", "auto"),
             )
         except BlockPromptInputError as exc:
             raise StudioError("invalid_block_prompt_input", exc.message,

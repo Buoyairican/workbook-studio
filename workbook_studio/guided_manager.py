@@ -855,34 +855,61 @@ class GuidedManager:
         return package
 
     def grid_preview(self, block_id: str, grid: Any) -> dict:
-        """A classic block's parts on the dot grid, and the package for a new version.
+        """A block's parts on the dot grid, and the package for its next version.
 
-        Nothing is saved: the returned package goes through the ordinary
-        Block Lab preview, print test and approval.
+        ``grid`` is a classic block's ``grid`` (parts to move) or an AI
+        block's whole ``dot_grid`` piece.  Nothing is saved: the returned
+        package goes through the ordinary Block Lab preview, print test and
+        approval.
         """
-        from .block_grid import check, merged, shape_problems, supports, svg
+        from .block_grid import (check, dot_grid_nodes, merged, package_preview,
+                                 shape_problems, supports, svg)
+        from .block_packages import BlockPackageValidationError, validate_block_package
         from .classic_blocks import CLASSIC_PREFIX, classic_package, fixtures
 
         records = [record for record in self.store.list("block") if record["id"] == block_id]
         classic = block_id.removeprefix(CLASSIC_PREFIX)
-        if not block_id.startswith(CLASSIC_PREFIX) or not supports(classic):
-            raise _error("grid_unsupported", "This block cannot use the dot grid yet.")
-        base = (max(records, key=lambda record: record["version"])["spec"] if records
-                else classic_package(classic))
-        problems = shape_problems(classic, grid)
-        samples = fixtures(classic)
-        result = {"id": block_id, "label": base.get("label", block_id), "problems": problems,
-                  "grid": merged(classic, grid) if not problems else None, "examples": []}
-        if problems:
-            return result
-        for name in ("normal", "maximum"):
-            result["examples"].append({"name": name, "svg": svg(classic, samples[name], grid, dots=True),
-                                       "problems": check(classic, samples[name], grid)})
+        is_classic = block_id.startswith(CLASSIC_PREFIX) and supports(classic)
+        if records:
+            base = max(records, key=lambda record: record["version"])["spec"]
+        elif is_classic:
+            base = classic_package(classic)
+        else:
+            raise _error("grid_unsupported", "This block cannot use the dot grid.")
         package = json.loads(json.dumps(base))
         package["version"] = self.store.next_version("block", block_id)
-        package["layout"] = {**package["layout"], "grid": grid}
+        result = {"id": block_id, "label": base.get("label", block_id), "problems": [],
+                  "examples": [], "version": package["version"]}
+        if is_classic:
+            problems = shape_problems(classic, grid)
+            if problems:
+                return {**result, "problems": problems}
+            samples = fixtures(classic)
+            result["examples"] = [{"name": name, "problems": check(classic, samples[name], grid),
+                                   "svg": svg(classic, samples[name], grid, dots=True)}
+                                  for name in ("normal", "maximum")]
+            package["layout"] = {**package["layout"], "grid": grid}
+        else:
+            nodes = list(dot_grid_nodes(package.get("layout")))
+            if not nodes:
+                raise _error("grid_unsupported", "This block does not use the dot grid.")
+            if not isinstance(grid, dict) or grid.get("type") != "dot_grid":
+                return {**result, "problems": ['The grid must be a dot_grid piece: '
+                                               '{"type": "dot_grid", "columns", "rows", "items"}.']}
+            nodes[0].clear()
+            nodes[0].update(grid)
+            icons, pictures, fonts = self._block_package_inventory()
+            try:
+                validate_block_package(package, available_icons=icons,
+                                       available_pictures=pictures, available_fonts=fonts)
+            except BlockPackageValidationError as exc:
+                layout_problems = [item.message for item in exc.diagnostics
+                                   if item.path.startswith("$.layout")]
+                if layout_problems or not package_preview(package):
+                    return {**result, "problems": layout_problems or
+                            [item.message for item in exc.diagnostics][:5]}
+            result["examples"] = package_preview(package)
         result["package"] = json.dumps(package, ensure_ascii=False, indent=2)
-        result["version"] = package["version"]
         return result
 
     def preview_block_package(self, payload: str | dict) -> dict:
