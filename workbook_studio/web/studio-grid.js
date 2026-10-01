@@ -128,10 +128,9 @@ function bindGridPanel() {
     gridEdit.text = gridText(info.default);
     showGrid();
   });
-  $('#grid-copy')?.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(gridRequest()); toast('Copied. Paste it to Claude or ChatGPT, say what to move, then paste its answer above.'); }
-    catch { toast('Copying failed. Select the grid text and copy it yourself.'); }
-  });
+  $('#grid-copy')?.addEventListener('click', () => copyText(gridRequest(),
+    'Copied. Paste it to Claude or ChatGPT, say what to move, then paste its answer above.',
+    'Copying failed. Select the grid text and copy it yourself.'));
   $('#grid-test')?.addEventListener('click', () => {
     const textarea = $('#block-lab-package');
     if (!textarea || !gridEdit.result?.package) return;

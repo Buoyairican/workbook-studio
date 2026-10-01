@@ -258,6 +258,7 @@ def _json_contract(block_id: str, label: str, size: str, version: int,
 
 PLACEMENTS = ("grid", "auto")
 
+
 def _grid_steps(size: str) -> list[str]:
     from .block_grid import recommended, table_example
 

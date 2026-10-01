@@ -83,7 +83,7 @@ def _wrap(original):
 
 
 def install() -> None:
-    """Hand every book runtime the slimmer print browser (once per process)."""
+    """Hand every book runtime and format proof the slimmer print browser (once per process)."""
     import importlib
 
     for name in ("workbook_studio.format_v2_runtime",

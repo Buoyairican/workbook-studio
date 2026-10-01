@@ -33,20 +33,17 @@ def _label(runtime, block_id: str) -> str:
     return getattr(package, "label", None) or block_id
 
 
-def _remap(plan: dict, target) -> tuple[dict, list[str]]:
+def _remap(plan: dict, target) -> dict:
     """The plan with every block reference moved to the target's version of that block."""
     plan = copy.deepcopy(plan)
-    missing = []
     packages = _packages(target)
     for entry in plan.get("pages", []):
         for slot in entry.get("slots", []):
             block = slot.get("block") or {}
             package = packages.get(block.get("id"))
-            if package is None:
-                missing.append(block.get("id"))
-            else:
+            if package is not None:
                 slot["block"] = {"id": block["id"], "version": package.version}
-    return plan, sorted(set(filter(None, missing)))
+    return plan
 
 
 def _remap_batch(batch: dict, plan: dict) -> dict:
@@ -99,7 +96,7 @@ def compare(service, project, category_id: str, category_version: int) -> dict:
         plan = source._validated_plan(path, meta)
     except StudioError:
         plan = None
-    used = sorted({slot["block"]["id"] for entry in (plan or {}).get("pages", [])
+    used = sorted({slot["block"]["id"] for entry in plan.get("pages", [])
                    for slot in entry["slots"]}) if plan else sorted(_packages(source))
     src, tgt = _packages(source), _packages(target)
     result = {
@@ -125,7 +122,7 @@ def compare(service, project, category_id: str, category_version: int) -> dict:
                       reason="The page plan uses activities the new version does not have: "
                       + ", ".join(result["removed"]) + ". Start fresh, or add them to the format.")
     else:
-        remapped, _ = _remap(plan, target)
+        remapped = _remap(plan, target)
         try:
             target._validate_plan(remapped, meta)
             result.update(keep_possible=True, reason="")
@@ -154,7 +151,7 @@ def carry(service, source_project, new_project) -> dict:
 
     try:
         plan = source._validated_plan(source_path, meta)
-        remapped, _ = _remap(plan, target)
+        remapped = _remap(plan, target)
         service.accept_response(target_path, Stage.PLAN, json.dumps(remapped, ensure_ascii=False))
         report["plan"] = True
     except StudioError as exc:
@@ -191,7 +188,7 @@ def carry(service, source_project, new_project) -> dict:
         from .format_v2_fit4 import _Fill4
 
         if isinstance(source, _Fill4):
-            from .batch_editor import _Book
+            from .batch_editor import _Book, _editable
             editable = _Book(service, source_path)
         for number in range(1, count + 1):
             batch_file = source_path / "content" / f"batch-{number:02d}.json"
@@ -200,7 +197,6 @@ def carry(service, source_project, new_project) -> dict:
             try:
                 batch = json.loads(batch_file.read_text(encoding="utf-8"))
                 if editable is not None:
-                    from .batch_editor import _editable
                     batch = _editable(editable, batch)[0]      # answers back in order
                 batch = _remap_batch(batch, remapped)
                 service.accept_response(target_path, Stage.CONTENT,

@@ -1,7 +1,8 @@
 """Files for a Claude Project that plans Book Formats for a niche.
 
 ``python -m workbook_studio.project_export`` (or "Export for Claude
-Project.cmd") writes three files to the "Claude Project Files" folder:
+Project.cmd") writes three files, and a README.txt on using them, to the
+"Claude Project Files" folder:
 
 - ``paste-into-instructions.md``: paste into the Claude Project's
   instructions;
@@ -21,14 +22,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Iterable
 
-from kidsbook import config as C
 from kidsbook import icons as builtin_icons
 from kidsbook.catalog import SPECS as CLASSIC_SPECS
 
 from .block_components import COMPONENT_HELP
 from .block_packages import SIZE_UNITS
-from .classic_blocks import CLASSIC_PREFIX, classic_package, sizes as classic_sizes
-from .format_v2_design import AGE_BAND_LABELS, AGE_BANDS, tokens
+from .classic_blocks import CLASSIC_PREFIX, sizes as classic_sizes
+from .format_v2_design import AGE_BANDS, tokens
 from .format_v2_layout import CURRENT_LAYOUT_REVISION, block_box_in
 from .picture_assets import LOW_RESOLUTION_PIXELS
 from .starter_blocks import starter_blocks
@@ -304,7 +304,7 @@ def studio_guide() -> str:
 
 # --- the user's own library ---------------------------------------------------------------
 
-def _block_line(record: dict, manager) -> str:
+def _block_line(record: dict) -> str:
     spec = record.get("spec") or {}
     ages = record.get("age_bands")
     if ages is None:
@@ -348,11 +348,12 @@ def library_markdown(manager) -> str:
     ]
     for title, records in groups.items():
         lines += [f"## {title} ({len(records)})", ""]
-        lines += [_block_line(record, manager) for record in records] or ["- none"]
+        lines += [_block_line(record) for record in records] or ["- none"]
         lines.append("")
-    missing_starters = sorted(starter_ids - {record["id"] for record in blocks})
+    block_ids = {record["id"] for record in blocks}
+    missing_starters = sorted(starter_ids - block_ids)
     missing_classics = sorted(f"{CLASSIC_PREFIX}{name}" for name in classic_sizes()
-                              if f"{CLASSIC_PREFIX}{name}" not in {r["id"] for r in blocks})
+                              if f"{CLASSIC_PREFIX}{name}" not in block_ids)
     if missing_starters or missing_classics:
         lines += ["## Not added yet (one click in Studio Library → Blocks)", ""]
         if missing_starters:
@@ -384,7 +385,7 @@ def library_markdown(manager) -> str:
 
 def export(projects_root: Path | None = None, output: Path | None = None,
            manager=None) -> Path:
-    """Write the three files next to the books folder; returns the folder."""
+    """Write the three files and README.txt next to the books folder; returns the folder."""
     from .definitions import default_registry
     from .guided_manager import GuidedManager
 

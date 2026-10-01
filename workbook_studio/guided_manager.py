@@ -845,6 +845,11 @@ class GuidedManager:
                 for item in exc.diagnostics
             )
             raise _error("invalid_block_package", "This block package needs correction.", *details) from None
+        self._check_next_version(package)
+        return package
+
+    def _check_next_version(self, package) -> None:
+        """Refuse a package that is not the next version of its block."""
         expected = self.store.next_version("block", package.id)
         if package.version != expected:
             raise _error(
@@ -852,7 +857,6 @@ class GuidedManager:
                 f"This package says version {package.version}, but {package.id} must be version {expected}.",
                 "Generate a fresh prompt so the model receives the correct version.",
             )
-        return package
 
     def grid_preview(self, block_id: str, grid: Any) -> dict:
         """A block's parts on the dot grid, and the package for its next version.
@@ -862,8 +866,8 @@ class GuidedManager:
         package goes through the ordinary Block Lab preview, print test and
         approval.
         """
-        from .block_grid import (check, dot_grid_nodes, merged, package_preview,
-                                 shape_problems, supports, svg)
+        from .block_grid import (check, dot_grid_nodes, package_preview, shape_problems,
+                                 supports, svg)
         from .block_packages import BlockPackageValidationError, validate_block_package
         from .classic_blocks import CLASSIC_PREFIX, classic_package, fixtures
 
@@ -941,13 +945,7 @@ class GuidedManager:
                          "This package changed after its preview was approved.",
                          "Test and preview it again before saving.")
         with self.lifecycle():
-            expected = self.store.next_version("block", package.id)
-            if package.version != expected:
-                raise _error(
-                    "block_package_version",
-                    f"This package says version {package.version}, but {package.id} must be version {expected}.",
-                    "Generate a fresh prompt so the model receives the correct version.",
-                )
+            self._check_next_version(package)
             proof = self._proof_block_package(package, new_block=True)
             proof_evidence = {
                 "schema": 1,
@@ -1139,7 +1137,7 @@ class GuidedManager:
                     *(f"{item.path}: {item.message}" for item in exc.diagnostics),
                 ) from None
             proof = self._proof_block_package(package)
-            activated = self.store.write_activation(
+            self.store.write_activation(
                 "block", definition_id, version,
                 definition_sha256=record["sha256"],
                 implementation_sha256=self.implementation_sha256,
@@ -1208,6 +1206,29 @@ class GuidedManager:
         )
         proof_category(category, style)
 
+    def _proof_icon(self, icon_id: str, label: str, spec: dict) -> None:
+        """Print-test one icon in a private icon-count block."""
+        pack = GuidedIconPack((spec,))
+        proof_spec = {
+            "id": "icon-proof", "order": 1, "template": "icon-count",
+            "settings": {"icon": icon_id, "max_icons": 12,
+                         "layout": "grid", "max_question_chars": 100},
+        }
+        self._proof_components(
+            (compile_block(proof_spec, pack),), [proof_spec], pack,
+            [{"id": icon_id, "label": label, "license": spec["license"],
+              "attribution": spec.get("attribution", ""),
+              "source": spec.get("source", "")}],
+        )
+
+    def _proof_guided_block(self, spec: dict) -> None:
+        """Print-test one guided block with the active icon its settings name, if any."""
+        icon_id = spec.get("settings", {}).get("icon") if isinstance(spec.get("settings"), dict) else None
+        pack = self._enabled_icons(icon_id) if icon_id is not None else None
+        effective_pack = pack or GuidedIconPack(())
+        definition = compile_block(spec, pack)
+        self._proof_components((definition,), [spec], effective_pack, [])
+
     def publish(self, kind: str, definition_id: str, label: str, spec: dict) -> dict:
         from .guided_catalog import compile_category, proof_category
 
@@ -1215,30 +1236,11 @@ class GuidedManager:
             self._matching_identity(kind, definition_id, label, spec)
             if kind == "icon":
                 self._ensure_custom_icon_id(definition_id)
-                pack = GuidedIconPack((spec,))
-                proof_spec = {
-                    "id": "icon-proof", "order": 1, "template": "icon-count",
-                    "settings": {"icon": definition_id, "max_icons": 12,
-                                 "layout": "grid", "max_question_chars": 100},
-                }
-                definition = compile_block(proof_spec, pack)
-                self._proof_components(
-                    (definition,), [proof_spec], pack,
-                    [{"id": definition_id, "label": label,
-                      "license": spec["license"],
-                      "attribution": spec.get("attribution", ""),
-                      "source": spec.get("source", "")}],
-                )
+                self._proof_icon(definition_id, label, spec)
             elif kind == "block":
-                icon_id = spec.get("settings", {}).get("icon") if isinstance(spec.get("settings"), dict) else None
-                pack = self._enabled_icons(icon_id) if icon_id is not None else None
-                effective_pack = pack or GuidedIconPack(())
-                definition = compile_block(spec, pack)
-                self._proof_components((definition,), [spec], effective_pack, [])
+                self._proof_guided_block(spec)
             elif kind == "category":
-                if (definition_id, 1) in self.base_registry.categories or any(
-                    key[0] == definition_id for key in self.base_registry.categories
-                ):
+                if any(key[0] == definition_id for key in self.base_registry.categories):
                     raise _error("library_name_reserved", "Choose a category ID different from built-in formats.")
                 if any(record["id"] == definition_id
                        for record in self.format_store.list("format")):
@@ -1279,32 +1281,14 @@ class GuidedManager:
                         )
             if enabled:
                 if kind == "icon":
-                    pack = GuidedIconPack((record["spec"],))
-                    proof_spec = {
-                        "id": "icon-proof", "order": 1, "template": "icon-count",
-                        "settings": {"icon": definition_id, "max_icons": 12,
-                                     "layout": "grid", "max_question_chars": 100},
-                    }
-                    self._proof_components(
-                        (compile_block(proof_spec, pack),), [proof_spec], pack,
-                        [{"id": definition_id, "label": record["label"],
-                          "license": record["spec"]["license"],
-                          "attribution": record["spec"].get("attribution", ""),
-                          "source": record["spec"].get("source", "")}],
-                    )
+                    self._proof_icon(definition_id, record["label"], record["spec"])
                 elif kind == "block":
-                    spec = record["spec"]
-                    icon_id = spec.get("settings", {}).get("icon") if isinstance(spec.get("settings"), dict) else None
-                    pack = self._enabled_icons(icon_id) if icon_id is not None else None
-                    effective_pack = pack or GuidedIconPack(())
-                    definition = compile_block(spec, pack)
-                    self._proof_components((definition,), [spec], effective_pack, [])
+                    self._proof_guided_block(record["spec"])
                 else:
                     self._check_enabled_references(record["spec"])
                     category, style = compile_category(record, self.store)
                     proof_category(category, style)
-            if enabled:
-                record = self._activate(record)
+                self._activate(record)
             return self._with_activity(
                 self.store.set_enabled(kind, definition_id, version, enabled)
             )
@@ -1430,12 +1414,7 @@ class GuidedManager:
                 # immutable format version references it.
                 for format_record in self.format_store.list("format"):
                     format_spec = format_record.get("spec")
-                    if not isinstance(format_spec, dict):
-                        raise _error(
-                            "library_dependency_unknown",
-                            "A Book Format's dependencies cannot be checked; no definition was removed.",
-                        )
-                    entries = format_spec.get(field)
+                    entries = format_spec.get(field) if isinstance(format_spec, dict) else None
                     if not isinstance(entries, list):
                         raise _error(
                             "library_dependency_unknown",

@@ -59,7 +59,7 @@ async function api(path, options={}) {
     const headline = error.message || data.detail || '';
     // The server often repeats the reason in the details; show each line once.
     const detail = Array.isArray(error.details) ? [...new Set(error.details.filter(Boolean))].filter((line) => !headline.includes(line)).join('\n') : '';
-    const failure = new Error((error.message || data.detail || 'Something went wrong.') + (detail ? '\n' + detail : ''));
+    const failure = new Error((headline || 'Something went wrong.') + (detail ? '\n' + detail : ''));
     failure.status = response.status; failure.code = error.code;
     throw failure;
   }
@@ -100,6 +100,13 @@ function stateLabel(stage) {
   return 'Waiting';
 }
 
+function apiUsageText(usage) {
+  const inputTokens = Number.isFinite(usage?.input_tokens) ? usage.input_tokens : null;
+  const outputTokens = Number.isFinite(usage?.output_tokens) ? usage.output_tokens : null;
+  return inputTokens !== null || outputTokens !== null ?
+    `API usage: ${inputTokens ?? 0} input tokens · ${outputTokens ?? 0} output tokens` : '';
+}
+
 function automaticPanel(project) {
   if (!project.managed || project.generation_mode !== 'api') return '';
   const running = !!state.generationJob && state.generationJob.projectId === project.id;
@@ -110,11 +117,7 @@ function automaticPanel(project) {
   const total = progress && Number.isFinite(progress.total) ? progress.total : null;
   const fraction = complete !== null && total > 0 ? Math.max(3, Math.min(100, Math.round(100 * complete / total))) : 8;
   const count = complete !== null && total > 0 ? `${complete} of ${total} steps` : '';
-  const usage = progress?.usage;
-  const inputTokens = Number.isFinite(usage?.input_tokens) ? usage.input_tokens : null;
-  const outputTokens = Number.isFinite(usage?.output_tokens) ? usage.output_tokens : null;
-  const usageText = inputTokens !== null || outputTokens !== null ?
-    `API usage: ${inputTokens ?? 0} input tokens · ${outputTokens ?? 0} output tokens` : '';
+  const usageText = apiUsageText(progress?.usage);
   return `<section class="automatic-card card" aria-label="Automatic generation">
     <div class="automatic-heading"><div><span class="eyebrow">AUTOMATIC GENERATION</span><h2>Generate this book with the API</h2><p>Studio saves each checked answer as it goes. If you stop, you can resume from the next unfinished step—or use the manual prompts below.</p></div><span class="key-badge ${state.keyConfigured ? 'ready' : ''}">${safe(keyMessage)}</span></div>
     <div class="button-row"><button class="button button-primary" id="start-automatic" type="button" ${running || state.job || !state.keyConfigured ? 'disabled' : ''}>${project.latest_pdf ? 'Resume any unfinished steps' : 'Start or resume whole book'}</button><button class="button" id="configure-api-key" type="button">${state.keyConfigured ? 'Change AI or key' : 'Set up API key'}</button>${running ? '<button class="button" id="cancel-automatic" type="button">Stop after current request</button>' : ''}</div>
@@ -150,10 +153,8 @@ function renderProject() {
   $('#title-pdf-file')?.addEventListener('change', (event) => uploadTitlePdf(event.target.files?.[0]));
   $('#fork-book')?.addEventListener('click', showForkForm);
   $('#promises-save')?.addEventListener('click', savePromises);
-  $('#copy-activity-check')?.addEventListener('click', async (event) => {
-    try { await navigator.clipboard.writeText(event.currentTarget.dataset.message); toast('Copied. Paste it into Claude.'); }
-    catch { toast('Could not copy. Select the list and copy it by hand.'); }
-  });
+  $('#copy-activity-check')?.addEventListener('click', (event) => copyText(event.currentTarget.dataset.message,
+    'Copied. Paste it into Claude.', 'Could not copy. Select the list and copy it by hand.'));
   bindEditPanel();
   $('#open-output-folder')?.addEventListener('click', async () => {
     try { await api(`/api/projects/${encodeURIComponent(project.id)}/open-folder`, {method:'POST'}); toast('Output folder opened.'); }
@@ -447,7 +448,7 @@ async function hydrateStage(name) {
   const stage = project.stages.find((item) => item.stage === name);
   if (!stage || !$('#body-' + name)) return;
   if (name === 'build') {
-    ($('#retry-pdf') || $('#start-build'))?.addEventListener('click', () => {
+    buildButton()?.addEventListener('click', () => {
       if (project.generation_mode === 'api') startGeneration('build'); else startBuild();
     });
     document.querySelectorAll('[data-repair-batch]').forEach((button) => button.addEventListener('click', () => loadRepairBatch(Number(button.dataset.repairBatch))));
@@ -519,10 +520,9 @@ function showError(name, message) {
   const button = document.createElement('button'); button.type = 'button';
   button.className = 'button button-small'; button.style.marginTop = '10px';
   button.textContent = 'Copy a correction request';
-  button.addEventListener('click', async () => {
+  button.addEventListener('click', () => {
     const correction = `Please correct your previous JSON answer. These checks failed:\n${message}\n\nReturn the COMPLETE corrected JSON only, with no prose.\n\nOriginal instructions:\n${$('#prompt-' + name).value}\n\nYour previous answer:\n${$('#answer-' + name).value}`;
-    try { await navigator.clipboard.writeText(correction); toast('Correction request copied. Paste it into ChatGPT.'); }
-    catch { toast('Clipboard access failed. Copy the error message and ask ChatGPT to correct its JSON.'); }
+    copyText(correction, 'Correction request copied. Paste it into ChatGPT.', 'Clipboard access failed. Copy the error message and ask ChatGPT to correct its JSON.');
   });
   element.append(document.createElement('br'), button);
 }
@@ -620,11 +620,8 @@ function renderGenerationProgress(job) {
   if (count) count.textContent = total > 0 ? `${completed} of ${total} steps` : '';
   const bar = $('#api-progress-fill');
   if (bar) bar.style.width = `${total > 0 ? Math.max(3, Math.min(100, Math.round(100 * completed / total))) : 8}%`;
-  const usage = $('#api-usage');
-  const inputTokens = Number.isFinite(job.usage?.input_tokens) ? job.usage.input_tokens : null;
-  const outputTokens = Number.isFinite(job.usage?.output_tokens) ? job.usage.output_tokens : null;
-  if (inputTokens !== null || outputTokens !== null) {
-    const label = `API usage: ${inputTokens ?? 0} input tokens · ${outputTokens ?? 0} output tokens`;
+  const usage = $('#api-usage'), label = apiUsageText(job.usage);
+  if (label) {
     if (usage) usage.textContent = label;
     else { const item = document.createElement('small'); item.id = 'api-usage'; item.textContent = label; area.append(item); }
   }
@@ -1027,7 +1024,6 @@ function blankFormatV2Draft() {
   return {
     id:'', label:'', description:'', trims:['6x9','8.5x11'], icons:[], pictures:[],
     fonts:{body:'',heading:''}, blocks:[],
-    title:{mode:'dynamic',template:'centered',hero:'',pdfs:{}},
     progression:{mode:'flat',phases:[]},
     theme:{heading_color:'#18392b',rule_color:'#374a41',accent_color:'#2b7155',block_style:'card'},
     page:{slot_padding_pt:6,age_band:'7-9'}
@@ -1061,29 +1057,20 @@ function blockNeeds(item) {
   const parts = [icons ? `${icons} icon${icons === 1 ? '' : 's'}` : '', pictures ? `${pictures} picture${pictures === 1 ? '' : 's'}` : ''].filter(Boolean);
   return parts.length ? ` · uses ${parts.join(' and ')} (added for you)` : '';
 }
-function formatV2CheckList(records, selected, type, emptyText, neededBy=null) {
+function formatV2CheckList(records, selected, type, emptyText) {
   const chosen = new Set((selected || []).map(refKeyValue));
   if (!(records || []).length) return `<p class="muted">${safe(emptyText)}</p>`;
   return records.map((item) => {
     const ref = recordRef(item), key = refKeyValue(item);
-    const preview = type === 'picture' ? `<img class="picture-thumb picture-thumb-small" src="${safe(picturePreviewUrl(item))}" alt="" loading="lazy" decoding="async">` : '';
-    return `<label class="format-choice ${type === 'picture' ? 'format-picture-choice' : ''}"><input type="checkbox" data-format-${type} data-ref-id="${safe(ref?.id)}" value="${safe(key)}" ${chosen.has(key) ? 'checked' : ''}>${preview}<span><strong>${safe(recordLabel(item))}</strong><small>${safe(ref?.id)} · v${ref?.version}${type === 'block' ? ` · ${blockUnits(item)} of 15 page units${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}${safe(blockNeeds(item))}` : ''}${neededBy?.has(key) ? `<em class="needed-by"> · needed by ${safe(neededBy.get(key).join(', '))}</em>` : ''}</small></span></label>`;
+    return `<label class="format-choice"><input type="checkbox" data-format-${type} data-ref-id="${safe(ref?.id)}" value="${safe(key)}" ${chosen.has(key) ? 'checked' : ''}><span><strong>${safe(recordLabel(item))}</strong><small>${safe(ref?.id)} · v${ref?.version}${type === 'block' ? ` · ${blockUnits(item)} of 15 page units${Array.isArray(item.age_bands) ? ` · fits ages ${item.age_bands.join(', ')}` : ''}${safe(blockNeeds(item))}` : ''}</small></span></label>`;
   }).join('');
 }
 function compatibleFormatBlocks(draft) {
   const icons = new Set(draft.icons), pictures = new Set(draft.pictures || []);
   const fonts = new Set([draft.fonts.body,draft.fonts.heading].filter(Boolean));
-  return (formatV2Catalog()?.blocks || []).filter((item) => {
-    const spec = item?.spec || item?.package || item || {};
-    // The public catalog intentionally returns a compact block record with
-    // size, units, and assets at the top level. Browser tests and older
-    // catalogs may expose the same immutable manifest below `spec`.
-    if ((spec.schema_version !== undefined && spec.schema_version !== 2) || item.compatible === false) return false;
-    if (!blockFitsAge(item, draft.page.age_band || '7-9')) return false;
-    return blockDependencyKeys(item,'icons').every((key) => icons.has(key)) &&
-      blockDependencyKeys(item,'pictures').every((key) => pictures.has(key)) &&
-      blockDependencyKeys(item,'fonts').every((key) => fonts.has(key));
-  });
+  return blocksForAge(draft).filter((item) => blockDependencyKeys(item,'icons').every((key) => icons.has(key)) &&
+    blockDependencyKeys(item,'pictures').every((key) => pictures.has(key)) &&
+    blockDependencyKeys(item,'fonts').every((key) => fonts.has(key)));
 }
 function missingBlockResources(record, draft) {
   const selected = {
@@ -1131,12 +1118,7 @@ const FORMAT_STEP_NAMES = ['Basics','Blocks','Progression','Review'];
 function resourcesAvailable(item) {
   // Every exact icon, picture and font version the block pins is installed
   // and switched on; otherwise the block cannot be offered.
-  const available = {
-    icons:new Set((formatV2Catalog()?.icons || []).map(refKeyValue)),
-    pictures:new Set(formatPictures().map(refKeyValue)),
-    fonts:new Set((formatV2Catalog()?.fonts || []).map(refKeyValue)),
-  };
-  return Object.keys(available).every((kind) => blockDependencyKeys(item, kind).every((key) => available[kind].has(key)));
+  return !missingFromLibrary(item).length;
 }
 function missingFromLibrary(item) {
   const available = {
@@ -1163,6 +1145,9 @@ function resourceProblem(draft) {
 function blocksForAge(draft) {
   return (formatV2Catalog()?.blocks || []).filter((item) => {
     const spec = item?.spec || item?.package || item || {};
+    // The public catalog intentionally returns a compact block record with
+    // size, units, and assets at the top level. Browser tests and older
+    // catalogs may expose the same immutable manifest below `spec`.
     if ((spec.schema_version !== undefined && spec.schema_version !== 2) || item.compatible === false) return false;
     return blockFitsAge(item, draft.page.age_band || '7-9');
   });
@@ -1221,12 +1206,6 @@ function formatV2StepBody(step, draft) {
     const hiddenKeys = new Set(hidden.map(refKeyValue));
     const unavailable = allV2.filter((item) => !compatibleKeys.has(refKeyValue(item)) && !hiddenKeys.has(refKeyValue(item)));
     return `<div class="format-gate-note"><strong>Choose the activities for this book.</strong><span>Studio adds every icon and picture these blocks need for you.${unavailable.length ? ` ${unavailable.length} saved block${unavailable.length === 1 ? ' does' : 's do'} not fit ages ${safe(draft.page.age_band || '7-9')} and ${unavailable.length === 1 ? 'is' : 'are'} listed at the bottom.` : ''}</span></div><fieldset class="format-fieldset"><legend>Activities allowed in this format</legend>${searchBox('format-block-search','Search blocks…').replace('<input ','<input data-choice-search ')}${choiceSummary()}<div class="format-choice-list">${formatV2CheckList(compatible,draft.blocks,'block','No saved block fits this reader age yet. Add starter or classic blocks, or make one in Block Lab.')}</div></fieldset>${hidden.length ? `<details class="format-unavailable"><summary>${hidden.length} block${hidden.length === 1 ? ' is' : 's are'} hidden because an icon, picture or font ${hidden.length === 1 ? 'it needs is' : 'they need is'} missing or switched off</summary><p>Open Library → Blocks (orange items) or Images to fix them.</p><div>${hidden.map((item) => `<article><strong>${safe(recordLabel(item))}</strong><small>${safe(recordRef(item)?.id)} · missing ${safe(missingFromLibrary(item).join(', ') || 'a resource')}</small></article>`).join('')}</div></details>` : ''}${unavailableFormatBlocks(unavailable,draft)}<p class="muted">A page always uses exactly 15 units: five 1/5-page blocks, three 1/3-page blocks, or one full-page block.</p>`;
-  }
-  if (step === 4) {
-    const templates = capabilities.trusted_title_templates || ['centered','centered-hero','playful-grid'];
-    const images = (catalog.assets || []).filter((item) => (item.spec || item).purpose === 'image');
-    const pdfRows = draft.trims.map((trim) => `<div class="format-pdf-row"><div><strong>${safe(trim)} title page</strong><small>Exactly one page, correct trim, all fonts embedded.</small></div>${draft.title.pdfs[trim] ? `<span class="format-ready">✓ ${safe(recordLabel(findV2Record('assets',draft.title.pdfs[trim]) || {id:draft.title.pdfs[trim].split('@')[0]}))}</span>` : ''}<input data-format-pdf-file="${safe(trim)}" type="file" accept=".pdf,application/pdf"><button class="button button-small" type="button" data-format-upload-pdf="${safe(trim)}">Validate PDF</button></div>`).join('');
-    return `<fieldset class="format-fieldset"><legend>How should the first page be made?</legend><label class="format-mode"><input type="radio" name="format-title-mode" value="dynamic" ${draft.title.mode === 'dynamic' ? 'checked' : ''}><span><strong>Studio title page</strong><small>Uses a safe built-in layout with each book's title and author.</small></span></label><label class="format-mode"><input type="radio" name="format-title-mode" value="pdf" ${draft.title.mode === 'pdf' ? 'checked' : ''}><span><strong>My finished PDF page</strong><small>Upload one validated first page for every selected trim.</small></span></label></fieldset><div id="format-dynamic-title" class="format-title-panel ${draft.title.mode === 'dynamic' ? '' : 'hidden'}"><label class="field">Trusted layout<select id="format-title-template">${templates.map((name) => `<option value="${safe(name)}" ${draft.title.template === name ? 'selected' : ''}>${safe(name.replaceAll('-',' '))}</option>`).join('')}</select></label><label class="field">Optional title image<select id="format-title-hero">${formatV2Options(images,draft.title.hero,'No title image')}</select><small>The centered hero layout requires an image already validated by Studio.</small></label><label class="format-inline-check"><input id="format-show-author" type="checkbox" ${draft.title.show_author === false ? '' : 'checked'}> Show the author name</label></div><div id="format-pdf-title" class="format-title-panel ${draft.title.mode === 'pdf' ? '' : 'hidden'}">${pdfRows}</div>`;
   }
   if (step === 5) {
     const modes = [{id:'flat',name:'Same level throughout',help:'Every page stays at one difficulty.'},{id:'easy-to-hard',name:'Easy to hard',help:'Studio creates a gentle Start, Practice, and Challenge path.'},{id:'custom',name:'Custom phases',help:'You control phase names, percentages, difficulty, and blocks.'}];
@@ -1489,11 +1468,6 @@ function captureFormatV2Step() {
   } else if (step === 3) {
     draft.blocks = [...document.querySelectorAll('[data-format-block]:checked')].map((input) => input.value);
     autoSelectResources(draft);
-  } else if (step === 4) {
-    draft.title.mode = document.querySelector('[name="format-title-mode"]:checked')?.value || 'dynamic';
-    if ($('#format-title-template')) draft.title.template = $('#format-title-template').value;
-    if ($('#format-title-hero')) draft.title.hero = $('#format-title-hero').value;
-    if ($('#format-show-author')) draft.title.show_author = $('#format-show-author').checked;
   } else if (step === 5) {
     draft.progression.mode = document.querySelector('[name="format-progression-mode"]:checked')?.value || 'flat';
     if (draft.progression.mode === 'custom') draft.progression.phases = [...document.querySelectorAll('[data-format-phase]')].map((element) => ({
@@ -1521,13 +1495,6 @@ function validateFormatV2Step(step, draft) {
     const fits = new Set(blocksForAge(draft).filter(resourcesAvailable).map(refKeyValue));
     const wrong = draft.blocks.filter((key) => !fits.has(key));
     if (wrong.length) return `These blocks do not fit ages ${draft.page.age_band || '7-9'}: ${wrong.map((key) => recordLabel(findV2Record('blocks', key) || {id:key.split('@')[0]})).join(', ')}. Untick them or choose another reader age in Basics.`;
-  }
-  if (step === 4) {
-    if (draft.title.mode === 'dynamic' && draft.title.template === 'centered-hero' && !draft.title.hero) return 'Choose a validated title image for the centered hero layout.';
-    if (draft.title.mode === 'pdf') {
-      const missing = draft.trims.filter((trim) => !draft.title.pdfs[trim]);
-      if (missing.length) return `Upload and validate one title-page PDF for: ${missing.join(', ')}.`;
-    }
   }
   if (step === 5) {
     // A phase with one activity can only print the same page again and again.
@@ -1572,13 +1539,12 @@ function bindFormatV2Wizard() {
     captureFormatV2Step(); state.libraryError = '';
     state.formatV2Wizard.step = Math.max(1,state.formatV2Wizard.step - 1); renderLibrary();
   });
-  document.querySelectorAll('[name="format-title-mode"],[name="format-progression-mode"]').forEach((input) => input.addEventListener('change', () => {
+  document.querySelectorAll('[name="format-progression-mode"]').forEach((input) => input.addEventListener('change', () => {
     captureFormatV2Step(); state.libraryError = ''; renderLibrary();
   }));
-  document.querySelectorAll('[data-format-icon],[data-format-picture],[data-format-block]').forEach((input) => input.addEventListener('change', () => {
+  document.querySelectorAll('[data-format-block]').forEach((input) => input.addEventListener('change', () => {
     if (!input.checked) return;
-    const attribute = input.hasAttribute('data-format-icon') ? 'data-format-icon' : input.hasAttribute('data-format-picture') ? 'data-format-picture' : 'data-format-block';
-    document.querySelectorAll(`[${attribute}][data-ref-id="${CSS.escape(input.dataset.refId)}"]`).forEach((peer) => {
+    document.querySelectorAll(`[data-format-block][data-ref-id="${CSS.escape(input.dataset.refId)}"]`).forEach((peer) => {
       if (peer !== input) peer.checked = false;
     });
   }));
@@ -1591,7 +1557,6 @@ function bindFormatV2Wizard() {
     captureFormatV2Step(); formatV2Draft().progression.phases.splice(Number(button.dataset.formatRemovePhase),1); renderLibrary();
   }));
   $('#format-upload-font')?.addEventListener('click', uploadFormatFont);
-  document.querySelectorAll('[data-format-upload-pdf]').forEach((button) => button.addEventListener('click', () => uploadFormatTitlePdf(button.dataset.formatUploadPdf)));
   $('#format-v2-activate')?.addEventListener('click', activateFormatV2);
 }
 function uploadedRecord(result, kind) {
@@ -1619,27 +1584,6 @@ async function uploadFormatFont() {
     if (!draft.fonts.heading) draft.fonts.heading = key;
     librarySuccess(`${recordLabel(record)} was validated and is ready to embed.`); state.libraryError = ''; renderLibrary();
   } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Validate and add font'; }
-}
-function uploadIdFromFilename(filename, suffix) {
-  const base = filename.replace(/\.[^.]+$/,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
-  const joined = `${base || 'title'}-${suffix}`.replace(/-+/g,'-');
-  return /^[a-z]/.test(joined) ? joined.slice(0,64).replace(/-$/,'') : `title-${joined}`.slice(0,64).replace(/-$/,'');
-}
-async function uploadFormatTitlePdf(trim) {
-  const input = document.querySelector(`[data-format-pdf-file="${CSS.escape(trim)}"]`), file = input?.files?.[0];
-  if (!file) { libraryFailure(`Choose the ${trim} title-page PDF first.`); return; }
-  captureFormatV2Step();
-  const button = document.querySelector(`[data-format-upload-pdf="${CSS.escape(trim)}"]`);
-  button.disabled = true; button.textContent = 'Checking PDF…';
-  const id = uploadIdFromFilename(file.name,`title-${trim.replace(/[^a-z0-9]+/gi,'-')}`);
-  const label = `${file.name.replace(/\.pdf$/i,'')} title (${trim})`;
-  try {
-    const result = await api(`/api/library/v2/title-pdfs?id=${encodeURIComponent(id)}&label=${encodeURIComponent(label)}&trim=${encodeURIComponent(trim)}`, {method:'POST',body:file,raw:true});
-    const record = uploadedRecord(result,'asset');
-    if (!addFormatInventory('assets',record)) throw new Error('Studio validated the PDF but did not return its version.');
-    formatV2Draft().title.pdfs[trim] = refKeyValue(record);
-    librarySuccess(`${trim} title page passed page-size, page-count, and embedded-font checks.`); state.libraryError = ''; renderLibrary();
-  } catch (error) { libraryFailure(error.message); button.disabled = false; button.textContent = 'Validate PDF'; }
 }
 function buildFormatV2Payload(draft) {
   const ref = (key) => { const [id,version] = key.split('@'); return {id,version:Number(version)}; };
@@ -1683,9 +1627,6 @@ function formatDraftFromRecord(record) {
   draft.pictures = (spec.pictures || []).map(refKeyValue);
   draft.fonts = {body:refKeyValue(spec.fonts?.body),heading:refKeyValue(spec.fonts?.heading)};
   draft.blocks = (spec.blocks || []).map((item) => refKeyValue(item.ref)).filter(Boolean);
-  const assets = new Map((spec.assets || []).map((item) => [item.key,refKeyValue(item.ref)]));
-  if (spec.title_page?.mode === 'pdf') draft.title = {mode:'pdf',template:'centered',hero:'',show_author:true,pdfs:Object.fromEntries(Object.entries(spec.title_page.pages || {}).map(([trim,value]) => [trim,refKeyValue(value)]))};
-  else draft.title = {mode:'dynamic',template:spec.title_page?.template || 'centered',hero:assets.get(spec.title_page?.hero_asset) || '',show_author:spec.title_page?.show_author !== false,pdfs:{}};
   draft.progression = {mode:spec.progression?.mode || 'flat',phases:JSON.parse(JSON.stringify(spec.progression?.phases || []))};
   draft.theme = {...draft.theme,...(spec.theme || {})}; draft.page.slot_padding_pt = Number(spec.page_model?.slot_padding_pt ?? 6); draft.page.age_band = spec.page_model?.age_band || '7-9'; draft.theme.block_style = spec.theme?.block_style || 'card';
   return draft;
@@ -1925,7 +1866,6 @@ async function loadForkCompare() {
     const query = `category_id=${encodeURIComponent(category_id)}&category_version=${encodeURIComponent(version)}`;
     const result = await api(`/api/projects/${encodeURIComponent(state.current.id)}/fork-preview?${query}`);
     if ($('#fork-category').value !== `${category_id}@${version}`) return;
-    state.forkPreview = result;
     const list = (title, items, css='') => items.length ? `<div class="fork-compare-row ${css}"><strong>${safe(title)}</strong><span>${items.map((item) => safe(item)).join(', ')}</span></div>` : '';
     const keep = document.querySelector('input[name="fork_mode"][value="keep"]');
     if (!result.keep_supported) {
@@ -2089,9 +2029,9 @@ function correctionFor(selector, message) {
   if (/icon-maker/.test(selector || '')) return iconMakerCorrection(message);
   return '';
 }
-async function copyText(text, done) {
+async function copyText(text, done, failed='Copying failed. Select the text and press Ctrl+C.') {
   try { await navigator.clipboard.writeText(text); toast(done); }
-  catch { toast('Copying failed. Select the text and press Ctrl+C.'); }
+  catch { toast(failed); }
 }
 function placeInlineMessage() {
   const message = state.inlineError;

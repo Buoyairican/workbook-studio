@@ -1,7 +1,9 @@
 """Safe application seam around the existing workbook pipeline.
 
-This first slice owns project creation, discovery, exact-path resolution, and
-status. It does not generate content, render, or modify legacy workspaces.
+Owns project creation, discovery, exact-path resolution and status, and every
+change to a book, from accepted answers and page edits to PDF builds, forks
+and deletion.  Content generation lives in ``generation``; legacy books can be
+listed and deleted but never changed.
 """
 from __future__ import annotations
 
@@ -339,28 +341,26 @@ class WorkbookService:
         """Return only a verified PDF matching the current saved inputs."""
         return self.snapshot(project).latest_pdf
 
+    def _require_repair_support(self, project: str | Path, stage: Stage) -> None:
+        """Saved-batch repair exists only for categories without their own runtime."""
+        if self._category_for_project(project).runtime is not None:
+            raise StudioError(
+                "unsupported_repair", "This category does not support saved-batch repair yet.",
+                stage=stage,
+            )
+
     def overflow_repair(self, project: str | Path) -> dict | None:
         """Return the current failed-fit diagnosis, if one exists."""
         from .repair import load_report
 
-        category = self._category_for_project(project)
-        if category.runtime is not None:
-            raise StudioError(
-                "unsupported_repair", "This category does not support saved-batch repair yet.",
-                stage=Stage.BUILD,
-            )
+        self._require_repair_support(project, Stage.BUILD)
         return load_report(ManagedStages(self, project))
 
     def repair_batch(self, project: str | Path, batch_number: int) -> dict:
         """Open exactly one listed batch with its optimistic-lock checksum."""
         from .repair import repair_batch
 
-        category = self._category_for_project(project)
-        if category.runtime is not None:
-            raise StudioError(
-                "unsupported_repair", "This category does not support saved-batch repair yet.",
-                stage=Stage.CONTENT,
-            )
+        self._require_repair_support(project, Stage.CONTENT)
         return repair_batch(ManagedStages(self, project), batch_number)
 
     def revise_overflow_batch(
@@ -371,12 +371,7 @@ class WorkbookService:
         from .repair import project_lock, revise_batch
 
         self._forget_snapshot(project)
-        category = self._category_for_project(project)
-        if category.runtime is not None:
-            raise StudioError(
-                "unsupported_repair", "This category does not support saved-batch repair yet.",
-                stage=Stage.CONTENT,
-            )
+        self._require_repair_support(project, Stage.CONTENT)
         stages = ManagedStages(self, project)
         with project_lock(stages):
             return revise_batch(stages, batch_number, text, expected_sha256)
@@ -632,8 +627,10 @@ class WorkbookService:
     ) -> ProjectSnapshot:
         """Start a new revision with old files/PDFs untouched.
 
-        Plan and content are intentionally regenerated: category contracts may
-        have changed, so copying accepted JSON would risk a subtly broken book.
+        Plan and content are not copied here: category contracts may have
+        changed, so copying accepted JSON unchecked would risk a subtly broken
+        book.  ``fork_keeping_pages`` carries them through the new version's
+        checks instead.
         """
         source = self.resolve_project(project)
         self._category_for_project(source)
@@ -673,8 +670,9 @@ class WorkbookService:
         refuses to move a folder while any file in it is open (a PDF viewer,
         File Explorer, OneDrive or antivirus), so Studio retries briefly and
         then hides the book in place instead: its ``meta.json`` is renamed to
-        ``meta.deleted.json``, which removes it from the list.  Renaming that
-        file back restores the book either way.
+        ``meta.deleted.json``, which removes it from the list.  Moving the
+        folder back out of ``.deleted``, or renaming that file back, restores
+        the book.
         """
         import time
 
@@ -854,16 +852,15 @@ class WorkbookService:
 
         studio = meta.get("studio") if isinstance(meta.get("studio"), dict) else None
         managed = bool(studio and studio.get("schema_version") == STUDIO_SCHEMA_VERSION)
+        generation_mode = None
         if managed:
             category = self._category_for_project(path)
             if category.runtime is not None:
                 return self._after_edits(path, category.runtime.snapshot(self, path, meta))
-        generation_mode = None
-        if managed:
             try:
                 generation_mode = GenerationMode(studio.get("generation_mode"))
             except (TypeError, ValueError):
-                generation_mode = None
+                pass                    # an unreadable mode stays None
 
         try:
             content_pages = int(meta.get("pages", 0))
