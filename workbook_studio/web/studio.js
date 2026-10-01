@@ -132,12 +132,20 @@ function renderProject() {
   if (!project) { welcome(); return; }
   const stages = project.stages;
   const content = stages.find((stage) => stage.stage === 'content');
-  const completed = stages.filter((stage) => stage.state === 'complete').length;
   const pdf = project.latest_pdf ? `<div class="download-card card"><span class="eyebrow">PRINT FILE READY</span><h3>Your PDF is ready</h3><p>A verified copy is saved on this PC. When you make a new PDF, it replaces this one once it passes every print check.</p><div class="button-row"><a class="button button-primary button-link" href="/api/projects/${encodeURIComponent(project.id)}/pdf">Download PDF ↓</a><a class="button button-link" href="/api/projects/${encodeURIComponent(project.id)}/preview-inline" target="_blank" rel="noopener noreferrer">Preview pages ↗</a><button class="button" id="open-output-folder" type="button">Open output folder</button></div></div>` : '';
-  $('#main').innerHTML = `<div class="hero"><div class="hero-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK PROJECT' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="lead">${project.managed ? 'Your work is saved after every accepted answer. Pick up from the next ready step whenever you like.' : 'This older book is protected. Studio can show its progress, but will not change its files.'}</p></div><div class="hero-actions">${project.managed ? '<button class="button" id="fork-book" type="button">Fork this book</button>' : ''}<button class="button" id="refresh-project" type="button">↻ Refresh</button></div></div>
-    <div class="summary-grid"><div class="summary-item"><span>Author</span><strong>${safe(project.author || '—')}</strong></div><div class="summary-item"><span>Generation</span><strong>${project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book'}</strong></div><div class="summary-item"><span>Stages done</span><strong>${completed} of ${stages.length}</strong></div><div class="summary-item"><span>Content batches</span><strong>${content?.completed || 0} of ${content?.total || 0}</strong></div></div>
-    ${activityCheckPanel(project)}${carriedPanel(project)}${titlePanel(project)}${promisesPanel(project)}${pdf}${editPanel(project)}${automaticPanel(project)}<div class="section-heading"><h2>Production steps</h2><span class="muted">Your progress is saved</span></div>
-    <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>`;
+  const meta = [project.author ? `by ${project.author}` : '', project.generation_mode === 'api' ? 'Automatic API' : project.managed ? 'ChatGPT copy & paste' : 'Existing book · read only',
+    content?.total ? `${content.completed || 0} of ${content.total} batches written` : ''].filter(Boolean);
+  const titleNeeded = project.managed && state.titlePdf?.required && !state.titlePdf.uploaded
+    ? '<div class="notice notice-info title-needed">The print PDF needs this book\'s title page. <button class="link-button" id="jump-title" type="button">Upload it ↓</button></div>' : '';
+  const settings = project.managed && (titlePanel(project) || promisesPanel(project))
+    ? `<div class="section-heading settings-heading"><h2>Book settings</h2><span class="muted">Title page and promises</span></div>${titlePanel(project)}${promisesPanel(project)}` : '';
+  $('#main').innerHTML = `<div class="book-head"><div class="book-head-copy"><span class="eyebrow">${project.managed ? 'WORKBOOK' : 'EXISTING WORKBOOK · READ ONLY'}</span><h1>${safe(project.title)}</h1><p class="book-meta">${meta.map(safe).join(' · ')}</p></div><div class="hero-actions">${project.managed ? '<button class="button button-small" id="fork-book" type="button">Fork this book</button>' : ''}<button class="button button-small" id="refresh-project" type="button">↻ Refresh</button></div></div>
+    ${stepper(project)}${titleNeeded}
+    ${activityCheckPanel(project)}${carriedPanel(project)}${pdf}${automaticPanel(project)}
+    <div class="timeline">${stages.map((stage, index) => stageCard(stage, index, project.managed)).join('')}</div>
+    ${editPanel(project)}${settings}`;
+  $('#jump-title')?.addEventListener('click', () => $('.title-pdf-card')?.scrollIntoView({behavior:'smooth', block:'center'}));
+  document.querySelectorAll('[data-jump]').forEach((button) => button.addEventListener('click', () => toggleStage(button.dataset.jump)));
   $('#refresh-project').addEventListener('click', () => openProject(project.id));
   $('#title-pdf-file')?.addEventListener('change', (event) => uploadTitlePdf(event.target.files?.[0]));
   $('#fork-book')?.addEventListener('click', showForkForm);
@@ -226,7 +234,7 @@ async function uploadTitlePdf(file) {
   }
 }
 function stageCard(stage, index, managed) {
-  const expandable = managed && !['details'].includes(stage.stage) && !['locked','skipped'].includes(stage.state);
+  const expandable = stageOpens(stage, managed);
   const open = state.openStage === stage.stage && expandable;
   return `<section class="stage-card ${stage.state} ${open ? 'open' : ''}" id="stage-${stage.stage}">
     <button class="stage-head" type="button" ${expandable ? `data-stage="${stage.stage}"` : 'disabled'}>
@@ -246,19 +254,24 @@ function answerBody(stage) {
     const done = (state.current.completed_batches || []).includes(i+1);
     return `<button class="batch-tab ${state.batch === i+1 ? 'active' : ''} ${done ? 'complete' : ''}" data-batch="${i+1}" type="button">${done ? '✓ ' : ''}Batch ${i+1}</button>`;
   }).join('')}</div>` : '';
+  const forBatch = stage.stage === 'content' ? ` for batch ${state.batch}` : '';
+  const saved = `<p class="muted">${selectedDone ? `Batch ${state.batch} is saved.${pageEdit.overview?.supported ? ' To change its pages, use Edit pages below.' : ''}` : 'This answer has been accepted and is protected from accidental changes.'}</p>`;
   return `${apiMode ? `<div class="api-stage-action"><div><strong>Automatic option</strong><p>Use your API key for this step, or continue with ChatGPT and paste the answer yourself.</p></div><button class="button button-primary button-small" data-generate="${stage.stage}" type="button" ${canGenerate && state.keyConfigured ? '' : 'disabled'}>${generateLabel}</button></div>` : ''}
-    <div class="instruction"><strong>Manual copy-and-paste option</strong>1. Copy the prompt and give it to ChatGPT in your browser.<br>2. Ask for JSON only. Copy the full JSON answer back here.<br>3. Studio checks it and saves it. If anything needs fixing, you will see exactly what to change.</div>
-    ${batchTabs}<label class="editor-label" for="prompt-${stage.stage}">Prompt to give ChatGPT</label><textarea class="prompt-box" id="prompt-${stage.stage}" readonly placeholder="Loading your prompt…"></textarea>
-    <div class="button-row"><button class="button button-small" data-copy="${stage.stage}" type="button">Copy prompt</button><button class="button button-small" data-save-prompt="${stage.stage}" type="button">Save prompt</button><a class="button button-small button-link" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT ↗</a></div>
-    ${canAnswer ? `<label class="editor-label" for="answer-${stage.stage}">Paste ChatGPT’s JSON answer</label><textarea class="answer-box" id="answer-${stage.stage}" spellcheck="false" placeholder="Paste the JSON answer here (a single JSON code block is fine)…"></textarea><div class="button-row"><button class="button button-primary button-small" data-save="${stage.stage}" type="button" ${generationRunning ? 'disabled' : ''}>Check & save answer</button><label class="button button-small" for="file-${stage.stage}">Load a JSON file</label><input id="file-${stage.stage}" data-file="${stage.stage}" type="file" accept=".json,.txt,application/json" class="hidden"></div>${generationRunning ? '<p class="muted">Saving manual answers is paused while automatic generation is running.</p>' : ''}` : `<p class="muted">${selectedDone ? `Batch ${state.batch} is saved.${pageEdit.overview?.supported ? ' To change its pages, use Edit pages near the top of this page.' : ''}` : 'This answer has been accepted and is protected from accidental changes.'}</p>`}
-    <div class="notice notice-error hidden" id="error-${stage.stage}" role="alert"></div>`;
+    ${batchTabs}<div class="work-grid">
+      <div class="work-step"><div class="work-step-head"><span class="work-num">1</span><strong>Copy the prompt${safe(forBatch)}</strong></div><p>Paste it into ChatGPT and ask for JSON only.</p>
+        <div class="button-row"><button class="button button-primary button-small" data-copy="${stage.stage}" type="button">Copy prompt</button><a class="button button-small button-link" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT ↗</a><button class="button button-small button-quiet" data-save-prompt="${stage.stage}" type="button">Save prompt</button></div>
+        <label class="editor-label" for="prompt-${stage.stage}">The prompt</label><textarea class="prompt-box" id="prompt-${stage.stage}" readonly placeholder="Loading your prompt…"></textarea></div>
+      <div class="work-step"><div class="work-step-head"><span class="work-num">2</span><strong>Paste ChatGPT’s answer</strong></div>
+        ${canAnswer ? `<p>Studio checks it and saves it. If anything needs fixing, you see exactly what to change.</p><label class="editor-label visually-hidden" for="answer-${stage.stage}">Paste ChatGPT’s JSON answer</label><textarea class="answer-box" id="answer-${stage.stage}" spellcheck="false" placeholder="Paste the JSON answer here (a single JSON code block is fine)…"></textarea><div class="button-row"><button class="button button-primary button-small" data-save="${stage.stage}" type="button" ${generationRunning ? 'disabled' : ''}>Check & save answer</button><label class="button button-small button-quiet" for="file-${stage.stage}">Load a JSON file</label><input id="file-${stage.stage}" data-file="${stage.stage}" type="file" accept=".json,.txt,application/json" class="hidden"></div>${generationRunning ? '<p class="muted">Saving manual answers is paused while automatic generation is running.</p>' : ''}` : saved}
+        <div class="notice notice-error hidden" id="error-${stage.stage}" role="alert"></div></div>
+    </div>`;
 }
 
 function buildBody(stage) {
   const running = !!state.job || (!!state.generationJob && state.generationJob.projectId === state.current.id);
   return `<div class="instruction"><strong>Final quality check</strong>Studio rechecks all JSON, fits the layout, exports a PDF, and checks the page count, trim, fonts, and print margins. Your current PDF stays until the new one passes every check, then the new one replaces it.</div>
     ${repairBody(running)}
-    ${state.titlePdf?.required && !state.titlePdf.uploaded ? '<div class="notice notice-info">Upload the title page PDF first: use the Title page card at the top of this page.</div>' : ''}
+    ${state.titlePdf?.required && !state.titlePdf.uploaded ? '<div class="notice notice-info">Upload the title page PDF first: use the Title page card under Book settings below.</div>' : ''}
     <button class="button button-primary" id="${state.repair ? 'retry-pdf' : 'start-build'}" type="button" ${running || stage.state === 'locked' ? 'disabled' : ''}>${running ? 'Building…' : state.repair ? 'Try PDF again' : projectPdfLabel()}</button>
     <div id="build-progress" class="${state.job ? '' : 'hidden'}"><div class="progress-track"><div class="progress-fill" id="progress-fill" style="width:8%"></div></div><p id="progress-message">Preparing the build…</p></div>
     <div class="notice notice-error ${state.buildNotice ? '' : 'hidden'}" id="error-build" role="alert">${safe(state.buildNotice)}</div>`;
@@ -404,9 +417,27 @@ function repairBody(running) {
     ${editor}<p class="repair-retry-help">After saving a revision, click <strong>Try PDF again</strong> below. If more pages still overflow, Studio will show their batches again.</p></section>`;
 }
 
+const STEP_NAMES = {details:'Details', blocks:'Blocks', plan:'Plan', intro:'Intro', content:'Pages', build:'PDF'};
+function stageOpens(stage, managed) {
+  return managed && stage.stage !== 'details' && !['locked', 'skipped'].includes(stage.state);
+}
+// The step to work on now: the first one ready or needing attention.
+function currentStage(project) {
+  const next = project.stages.find((stage) => ['ready', 'error'].includes(stage.state) && stageOpens(stage, project.managed));
+  return next ? next.stage : null;
+}
+function stepper(project) {
+  const chips = project.stages.map((stage, index) => {
+    const opens = stageOpens(stage, project.managed);
+    const count = stage.stage === 'content' && stage.total ? ` <small>${stage.completed || 0}/${stage.total}</small>` : '';
+    return `<button class="step-chip ${stage.state} ${state.openStage === stage.stage ? 'current' : ''}" type="button" ${opens ? `data-jump="${stage.stage}"` : 'disabled'} title="${safe(titleFor[stage.stage])}"><span class="step-dot">${stage.state === 'complete' ? '✓' : index + 1}</span>${safe(STEP_NAMES[stage.stage] || titleFor[stage.stage])}${count}</button>`;
+  });
+  return `<nav class="stepper" aria-label="Book steps">${chips.join('<i class="step-line" aria-hidden="true"></i>')}</nav>`;
+}
 function toggleStage(name) {
-  state.openStage = state.openStage === name ? null : name;
+  state.openStage = name;
   renderProject();
+  $('#stage-' + name)?.scrollIntoView({behavior:'smooth', block:'start'});
 }
 
 async function hydrateStage(name) {
@@ -508,12 +539,15 @@ async function saveAnswer(name) {
     await api(`/api/projects/${encodeURIComponent(project.id)}/answers/${name}${query}`, {method:'POST', body:JSON.stringify({text:textarea.value})});
     try { sessionStorage.removeItem(draftKey(name, selectedBatch)); } catch {}
     toast('Answer checked and saved.'); await refreshProjects(project.id);
+    let next = null;
     if (name === 'content') {
       const done = state.current.completed_batches || [];
-      const next = Array.from({length:state.current.stages.find(s => s.stage === 'content').total},(_,i)=>i+1).find(n => !done.includes(n));
+      next = Array.from({length:state.current.stages.find(s => s.stage === 'content').total},(_,i)=>i+1).find(n => !done.includes(n));
       if (next && state.batch === selectedBatch) state.batch = next;
     }
+    if (!next && state.openStage === name) state.openStage = currentStage(state.current) || name;
     renderProject();
+    $('#stage-' + state.openStage)?.scrollIntoView({behavior:'smooth', block:'start'});
   } catch (error) {
     showError(name, error.message);
     if (error.code === 'saved_followup_failed') { await refreshProjects(project.id); renderProject(); }
@@ -765,8 +799,10 @@ async function openProject(id) {
     try { state.carried = (await api(`/api/projects/${encodeURIComponent(id)}/carried`)).report; } catch { state.carried = null; }
     try { state.activityCheck = (await api(`/api/projects/${encodeURIComponent(id)}/activity-check`)).problems || []; }
     catch { state.activityCheck = []; }
-    if (state.repair) state.openStage = 'build';
+    state.openStage = state.repair ? 'build' : currentStage(state.current);
     renderProject();
+    // Start where the work is: the open step just under the step bar.
+    if (state.openStage) $('#stage-' + state.openStage)?.scrollIntoView({block:'start'});
     if (state.current.generation_mode === 'api') await loadKeyStatus();
     if (state.generationJob?.projectId === id) pollGenerationJob(state.generationJob.id);
   } catch (error) { toast(error.message); }
