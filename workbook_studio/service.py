@@ -59,8 +59,10 @@ class WorkbookService:
 
         install()            # big picture books must not crash the print browser
         from .block_grid import install as install_grid
+        from .pdf_slim import install as install_slim
 
         install_grid()       # classic blocks may carry a dot-grid layout
+        install_slim()       # smaller print PDFs: pictures kept at 300 per inch
         base_registry = registry or default_registry()
         self.guided_manager = None
         # project name -> (registry, file signature, snapshot); see snapshot().
