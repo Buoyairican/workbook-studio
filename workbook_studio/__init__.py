@@ -11,6 +11,9 @@ from .models import (
 )
 from .service import WorkbookService
 from .build import BuildReadiness, BuildResult
+from .block_grid import install as _install_grid
+
+_install_grid()           # register the dot grid before anything reads the block pieces
 
 __all__ = [
     "BookSpec",
