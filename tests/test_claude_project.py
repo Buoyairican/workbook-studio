@@ -16,7 +16,8 @@ def test_instructions_ask_for_a_short_paste_ready_plan_and_kdp_safety():
     for phrase in ("Fill from Claude", "## Fill codes",
                    "Upload transparent PNG pictures", "Pictures over icons",
                    "Series without repetition", "tmsearch.uspto.gov",
-                   "Check before publishing", "never write them", "no introduction"):
+                   "Check before publishing", "never write them", "no introduction",
+                   "Give every new block its page rules", "studio_works_out"):
         assert phrase in text, phrase
 
 
@@ -27,6 +28,7 @@ def test_guide_is_generated_from_studio_itself():
     assert "3 lg, 4 md or 5 sm pictures" in guide and "grid with 2 columns" in guide
     assert all(f"`{package['id']}`" in guide for package in starter_blocks())
     assert all(f"`classic-{name}`" in guide for name in classic_sizes())
+    assert "## Page rules: what Studio checks on every page" in guide
 
 
 def test_library_export_lists_blocks_pictures_and_missing_ready_made_blocks(tmp_path, monkeypatch):
@@ -93,3 +95,18 @@ def test_planner_fill_code_templates_are_valid_json_for_every_form():
              re.findall(r"```json\n(.*?)\n```", INSTRUCTIONS.read_text(encoding="utf-8"), re.S)]
     assert [code["studio"] for code in codes] == ["block", "format", "book", "pages"]
     assert "## Fill codes" in studio_guide()
+
+
+def test_library_export_lists_each_blocks_page_rules(tmp_path, monkeypatch):
+    from test_block_checks import add_up_package
+
+    monkeypatch.setattr(GuidedManager, "_proof_block_package", staticmethod(
+        lambda package, **_: {"trims": {}, "fixture": "maximum", "age_bands": ["7-9"]}))
+    manager = GuidedManager(tmp_path / "books", default_registry())
+    package = add_up_package()
+    package["rules"]["assertions"].append({"type": "review", "message": "The sums suit a 6-year-old."})
+    manager.publish_block_package(package)
+    text = project_export.library_markdown(manager)
+    assert "  Studio checks: Keep every sum to 20 or less." in text
+    assert "  Studio works out: answer in every item of problems, total" in text
+    assert "  A person checks: The sums suit a 6-year-old." in text

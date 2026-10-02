@@ -200,7 +200,15 @@ function applyClaudeFill(kind, item) {
 // --- Block Lab -------------------------------------------------------------------------
 function fillBlockForm(item) {
   const id = fillSlug(item.id || item.name), label = fillText(item.name || item.label);
-  const size = fillBlockSize(item.size), goal = fillText(item.goal || item.child_does || item.what_should_the_child_do || item.content_prompt);
+  const size = fillBlockSize(item.size);
+  // Claude's page rules become part of the goal, so the block-making AI turns them into
+  // check, calculate and review rules Studio enforces.
+  const listed = (value) => (Array.isArray(value) ? value : value ? [value] : []).map(fillText).filter(Boolean);
+  const pageRules = [['Studio checks on every page', listed(item.checks)], ['Studio works out itself', listed(item.studio_works_out || item.calculated)],
+    ['A person checks (review)', listed(item.review)]].filter(([, items]) => items.length)
+    .map(([title, items]) => `${title}: ${items.join('; ')}.`);
+  const written = fillText(item.goal || item.child_does || item.what_should_the_child_do || item.content_prompt);
+  const goal = written && pageRules.length ? `${written}\nPage rules. ${pageRules.join(' ')}` : written;
   const missing = [!id && 'Block ID', !label && 'Name', !goal && 'What should the child do?'].filter(Boolean);
   state.libraryDrafts.blocks = {id, label, fromClaude:true, spec:{schema_version:2, size:size || 'one_third', content_prompt:goal}};
   state.blockLabPrompt = ''; state.blockLabPackage = ''; state.blockLabPreview = null;

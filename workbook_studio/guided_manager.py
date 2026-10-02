@@ -922,10 +922,13 @@ class GuidedManager:
         Unlike saving, a block that fails every age still returns its preview
         and the reasons, so the problem can be seen and sent back to the AI.
         """
+        from .block_checks import rules_summary
+
         package = self._new_block_package(payload)
         proof = self._proof_block_package(package, previews=True, require_fit=False,
                                           new_block=True)
         return {
+            "rules": rules_summary(package.manifest()),
             "id": package.id, "version": package.version, "label": package.label,
             "size": package.size, "units": package.units, "fingerprint": package.fingerprint,
             "age_bands": proof["age_bands"], "quality": proof["quality"],

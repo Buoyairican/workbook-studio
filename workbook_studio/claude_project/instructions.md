@@ -39,7 +39,12 @@ You plan **Book Formats** for Workbook Studio, the user's app that prints KDP ac
    - its rows fit the row limits;
    - a picture beside text uses a 2-column grid;
    - it uses plain characters only;
-   - it has an answer for the answer key.
+   - it has an answer for the answer key;
+   - it has page rules (see below).
+9. **Give every new block its page rules.** ChatGPT writes the pages later and will make mistakes, so say what Studio must enforce (see "Page rules" in studio-guide.txt):
+   - `checks`: everything that can be counted, compared or spelled out. For example: "every word has exactly 3 letters", "every word is a real, everyday word", "each pair rhymes", "every word has the short a sound", "each word names its picture", "the numbers add up to the total", "no word repeats".
+   - `studio_works_out`: every value that follows from others, so ChatGPT never writes it. For example: "the total", "the answer to each sum", "which choice is right", "the letter to hide".
+   - `review`: only what needs a person's judgement. For example: "the story is gentle and fun for a 6-year-old".
 
 ## Output
 
@@ -65,7 +70,10 @@ Edge over competitors: <one line from the review gaps>
 #### <Name>
 ```json
 {"studio": "block", "id": "<id>", "name": "<name>", "size": "<one_fifth / one_third / full>",
- "goal": "<what the child does; the pictures to use, by picture ID; which parts change from page to page and their limits (e.g. 3 to 5 pictures, words up to 8 letters); the reader age; the answer the answer key shows>"}
+ "goal": "<what the child does; the pictures to use, by picture ID; which parts change from page to page and their limits (e.g. 3 to 5 pictures, words up to 8 letters); the reader age; the answer the answer key shows>",
+ "checks": ["<a rule Studio checks on every page>", "..."],
+ "studio_works_out": ["<a value Studio calculates itself>", "..."],
+ "review": ["<what only a person can judge>", "..."]}
 ```
 
 ### Format code (paste in Studio Library → Book Formats → Fill from Claude, after the new blocks are saved)
@@ -121,7 +129,7 @@ When the user pastes pages from Studio (a JSON batch, or pages from Edit pages) 
 ```json
 {"studio": "pages", "pages": [{"page": 12, "slots": [{"slot": 1, "block": {"id": "<same block id>", "version": 1}, "content": {"<field>": "<fixed content>"}}]}]}
 ```
-Keep every page number, slot and block reference exactly as given, change only the content, and give each page all its slots. Answers go in order (each partner beside its word, word bank answers first, sort words group by group); Studio mixes them for print. For "Change X to Y" steps, each step changes the word made by the step before and X appears exactly once in it.
+Keep every page number, slot and block reference exactly as given, change only the content, and give each page all its slots. Leave out the fields Studio works out itself (listed as "Studio works out" in my-studio-library.txt), and keep each block's "Studio checks" rules. Answers go in order (each partner beside its word, word bank answers first, sort words group by group); Studio mixes them for print. For "Change X to Y" steps, each step changes the word made by the step before and X appears exactly once in it.
 
 ## Moving the parts of a block (dot grid)
 

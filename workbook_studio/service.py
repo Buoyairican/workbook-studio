@@ -184,11 +184,16 @@ class WorkbookService:
             prompt = category.runtime.get_prompt(
                 self, project, stage, batch_number=batch_number,
             )
+            from .block_checks import writer_notes
             from .word_chains import HINT, uses_chains
 
-            if str(getattr(stage, "value", stage)) == "content" and uses_chains(category.runtime):
-                prompt = prompt.replace("Block contracts:", HINT + "\nBlock contracts:", 1) \
-                    if "Block contracts:" in prompt else prompt + "\n" + HINT
+            if str(getattr(stage, "value", stage)) == "content":
+                # The blocks' own rules and the fields Studio works out itself.
+                hints = [HINT] if uses_chains(category.runtime) else []
+                hints += [notes for notes in [writer_notes(category.runtime)] if notes]
+                for hint in hints:
+                    prompt = prompt.replace("Block contracts:", hint + "\nBlock contracts:", 1) \
+                        if "Block contracts:" in prompt else prompt + "\n" + hint
             return prompt
         return ManagedStages(self, project).prompt(stage, batch_number=batch_number)
 

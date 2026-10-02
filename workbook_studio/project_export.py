@@ -25,6 +25,7 @@ from typing import Any, Iterable
 from kidsbook import icons as builtin_icons
 from kidsbook.catalog import SPECS as CLASSIC_SPECS
 
+from .block_checks import rules_summary
 from .block_components import COMPONENT_HELP
 from .block_packages import SIZE_UNITS
 from .classic_blocks import CLASSIC_PREFIX, sizes as classic_sizes
@@ -293,6 +294,28 @@ def studio_guide() -> str:
                      f"{_one_line(_classic_description(CLASSIC_PREFIX + block_id), 200)}")
     lines += [
         "",
+        "## Page rules: what Studio checks on every page",
+        "",
+        "ChatGPT writes every page, and ChatGPT makes mistakes. So each new block carries page "
+        "rules, and Studio enforces them on every page before it is saved:",
+        "",
+        "- **Studio checks** anything that can be counted, compared or spelled out: totals, how "
+        "many items, word lengths, no repeats, the answer being one of the choices, and also "
+        "real English words, how common a word is (everyday words for young readers), "
+        "syllables, rhymes (by sound), vowel sounds (short a, long e, ...), and whether a word "
+        "names a picture by its picture ID. A page that breaks a rule is refused with the "
+        "rule's own message. Studio refuses a block whose rule cannot catch a broken example.",
+        "- **Studio works out** any value that follows from other values: totals, every "
+        "answer, which choice is right, the letter to hide, a mixed-up order. ChatGPT never "
+        "writes these, so they are never wrong.",
+        "- **A person checks** what needs judgement: fun, kind, suits the age, the picture "
+        "shows what the words say. Studio lists these for the user and tells ChatGPT to take "
+        "extra care.",
+        "",
+        "Made-up practice words (zab, mip) are allowed where a block asks for them; they are not "
+        "real words, so do not ask for a real-word check there. Names of people and places are "
+        "not in Studio's word list.",
+        "",
         "## Print facts",
         "",
         "- Trims: 6×9 and 8.5×11 inches, no bleed. A book has an even number of content "
@@ -313,10 +336,18 @@ def _block_line(record: dict) -> str:
     status = "active" if record.get("active") else "needs Retest & activate"
     size = SIZE_NAMES.get(spec.get("size"), "classic/other")
     assets = spec.get("assets") or {}
-    return (f"- `{record['id']}` v{record['version']} — {record.get('label', '')} · {size} · "
+    line = (f"- `{record['id']}` v{record['version']} — {record.get('label', '')} · {size} · "
             f"ages {', '.join(ages) if ages else 'not tested yet'} · {status} · pictures: "
             f"{_refs(assets.get('pictures'))} · icons: {_refs(assets.get('icons'))}\n"
             f"  {_one_line(_block_description(spec, record['id']), 260)}")
+    rules = rules_summary(spec)
+    if rules["checked"]:
+        line += f"\n  Studio checks: {_one_line(' '.join(rules['checked']), 400)}"
+    if rules["calculated"]:
+        line += f"\n  Studio works out: {', '.join(rules['calculated'])}"
+    if len(rules["review"]) > 1:
+        line += f"\n  A person checks: {_one_line(' '.join(rules['review'][:-1]), 300)}"
+    return line
 
 
 def library_markdown(manager) -> str:
