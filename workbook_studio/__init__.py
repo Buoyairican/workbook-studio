@@ -1,8 +1,10 @@
 """UI-independent application layer for the local Workbook Studio."""
 
 from .pdf_safety import install as _install_pdf_safety
+from .schema_speed import install as _install_schema_speed
 
 _install_pdf_safety()     # before any module keeps its own copy of the PDF checks
+_install_schema_speed()   # each block's content rules are checked once, not on every load
 
 from .models import (
     BookSpec,

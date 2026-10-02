@@ -201,3 +201,18 @@ def test_a_damaged_saved_check_file_only_costs_time(tmp_path, monkeypatch):
         saved.write_bytes(damage)
         service, checked = _fresh(tmp_path)
         assert service.snapshot(book) == expected and checked == [book]
+
+
+def test_block_rules_are_checked_once_and_bad_rules_are_always_refused():
+    import pytest
+    from jsonschema import Draft202012Validator, SchemaError
+
+    import workbook_studio  # noqa: F401  (installs the remembered check)
+
+    good = {"type": "object", "properties": {"speed-test-unique": {"type": "string"}}}
+    Draft202012Validator.check_schema(good)
+    Draft202012Validator.check_schema(dict(good))          # same rules: remembered
+    bad = {"type": "not-a-type"}
+    for _ in range(2):
+        with pytest.raises(SchemaError):
+            Draft202012Validator.check_schema(bad)
