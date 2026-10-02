@@ -204,9 +204,11 @@ class WorkbookService:
         self._forget_snapshot(project)
         category = self._category_for_project(project)
         if category.runtime is not None:
+            from .answer_space import for_format_book
             from .plan_variety import rescue_outline
 
             payload = rescue_outline(category.runtime, self, project, stage, payload)
+            payload = for_format_book(category.runtime, stage, payload)
             self._check_chains(category.runtime, stage, payload)
             return category.runtime.accept_response(
                 self, project, stage, payload, batch_number=batch_number,
