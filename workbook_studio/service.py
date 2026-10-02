@@ -759,7 +759,11 @@ class WorkbookService:
                 "invalid_project_path",
                 "Workbook projects must be direct children of the project folder.",
             )
-        if not path.is_dir() or not (path / "meta.json").is_file():
+        try:
+            found = path.is_dir() and (path / "meta.json").is_file()
+        except OSError:          # a name too long for the disk, for example
+            found = False
+        if not found:
             raise StudioError(
                 "project_not_found",
                 "The selected workbook project could not be found.",

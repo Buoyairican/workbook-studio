@@ -44,7 +44,8 @@ def test_library_export_lists_blocks_pictures_and_missing_ready_made_blocks(tmp_
 
     text = project_export.library_markdown(manager)
     assert "## Your own blocks (made with AI) (1)" in text
-    assert "`cat-sounds` v1 — Cat Sounds · 1/3 page (Medium) · ages 4-6, 7-9" in text
+    # A print-tested block is ready for formats, so Claude must not be told to retest it.
+    assert "`cat-sounds` v1 — Cat Sounds · 1/3 page (Medium) · ages 4-6, 7-9 · active ·" in text
     assert "Say the picture's name and write its sounds." in text
     assert "- `cat` v1 — Cat" in text
     assert "## Not added yet" in text and "classic-maze-path" in text

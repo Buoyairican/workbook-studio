@@ -1305,7 +1305,11 @@ def _broken_problems(rules: Any, fixtures: Any, schema: Any) -> list[tuple[str, 
         try:
             fill(calcs, example)
         except RuleError as error:
-            found.append((path, f"The broken example cannot be worked out: {error}"))
+            # A page this rule refuses often cannot be worked out either ("exactly one
+            # word rhymes" leaves no answer to find): Studio refuses that page too, and
+            # with this rule's message, so the rule still proves itself.
+            if not _catches(check, example):
+                found.append((path, f"The broken example cannot be worked out: {error}"))
             continue
         errors = sorted(validator.iter_errors(example), key=lambda item: item.message)
         if errors:
@@ -1318,6 +1322,17 @@ def _broken_problems(rules: Any, fixtures: Any, schema: Any) -> list[tuple[str, 
                                 + (" (Studio works out some fields itself: change the fields "
                                    "the writer writes)." if calcs else ".")))
     return found
+
+
+def _catches(check: dict[str, Any], example: dict[str, Any]) -> bool:
+    """Whether ``check`` refuses ``example`` for its own reason, not for a field it cannot read."""
+    try:
+        found = failures(check, example)
+    except (TypeError, ValueError):
+        return False
+    message = check.get("message")
+    return bool(found) and all(item == message or item.startswith(f"{message} Check ")
+                               for item in found)
 
 
 def _reviews(rules: Any) -> list[tuple[int, dict[str, Any]]]:

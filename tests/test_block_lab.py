@@ -97,7 +97,17 @@ def test_complete_catalog_larger_than_legacy_512_limit_is_never_truncated():
     assert "catalog-icon-0000@1" in text
     assert "catalog-icon-0512@513" in text
     assert "catalog-icon-0599@600" in text
-    assert all(f'"id": "catalog-icon-{index:04d}"' in text for index in range(600))
+    assert all(f"- catalog-icon-{index:04d}@{index + 1} — Catalog Icon {index}" in text
+               for index in range(600))
+
+
+def test_the_example_lists_one_icon_not_the_whole_library():
+    # A model copies the example: listing every icon there made blocks that need them all.
+    icons = [{"id": f"catalog-icon-{index:04d}", "version": 1, "label": f"Icon {index}"}
+             for index in range(40)]
+    text = prompt(icons=icons)
+    assert text.count('"id": "catalog-icon-') == 1
+    assert "List only the icons the block uses" in text
 
 
 def test_oversized_complete_catalog_fails_plainly_instead_of_truncating(monkeypatch):
