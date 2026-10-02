@@ -325,6 +325,6 @@ def verified_output(stages: ManagedStages, batch_count: int) -> tuple[Path | Non
                 for name in ("book.html", "book.pdf", "plan.html", "answers.md")
             ):
                 return directory / "book.pdf", True
-        except (OSError, ValueError, KeyError, TypeError, StudioError):
-            continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, StudioError):
+            continue                 # AttributeError: a record that is not a JSON object
     return None, True

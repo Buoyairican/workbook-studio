@@ -61,6 +61,39 @@ def tree_fingerprint(root: str | os.PathLike, folders: tuple[str, ...],
     return tuple(sorted(found))
 
 
+def folder_identity(*roots: str | os.PathLike) -> tuple | None:
+    """Every file and folder below ``roots`` with its identity, or None if unusual.
+
+    Unlike ``tree_fingerprint`` this walks any depth, for results that depend
+    on a whole library.  A missing root counts as empty.
+    """
+    found = []
+    for root in roots:
+        stack = [os.fspath(root)]
+        while stack:
+            directory = stack.pop()
+            try:
+                entries = list(os.scandir(directory))
+            except FileNotFoundError:
+                if directory == os.fspath(root):
+                    continue
+                return None
+            except OSError:
+                return None
+            for entry in entries:
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    return None
+                if stat.S_ISLNK(info.st_mode):
+                    return None
+                if stat.S_ISDIR(info.st_mode):
+                    stack.append(entry.path)
+                found.append((entry.path, info.st_mode, info.st_size,
+                              info.st_mtime_ns, info.st_ino))
+    return tuple(sorted(found))
+
+
 def file_identity(path: str | os.PathLike) -> tuple | None:
     """A regular file's identity, or None for anything else."""
     try:

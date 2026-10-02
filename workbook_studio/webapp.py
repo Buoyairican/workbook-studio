@@ -296,6 +296,21 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             status = 409
         return JSONResponse(status_code=status, content={"error": exc.as_dict()})
 
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception):
+        """A plain answer for anything unforeseen; the details go to the error log."""
+        from .error_log import LOG_NAME, record
+
+        reference = record(service.projects_root, exc, f"{request.method} {request.url.path}")
+        return JSONResponse(status_code=500, content={"error": {
+            "code": "unexpected_error",
+            "message": "Studio hit an unexpected problem. Nothing you saved was lost; "
+                       "try again. If it happens again, ask Claude to look at "
+                       f"{LOG_NAME} in your books folder (reference {reference}).",
+            "details": [f"{type(exc).__name__}: {exc}"[:300]],
+            "stage": None,
+        }})
+
     @app.middleware("http")
     async def local_request_guard(request: Request, call_next):
         if request.client and request.client.host not in ("127.0.0.1", "::1", "testclient"):

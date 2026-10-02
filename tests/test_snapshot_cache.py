@@ -10,6 +10,7 @@ from test_workbook_webapp import ready_project, WorkbookService
 
 
 def _counting(service, monkeypatch):
+    service._saved_checks = None      # these tests are about the in-memory checks (see test_studio_speed)
     calls = []
     real = service._snapshot
     monkeypatch.setattr(service, "_snapshot", lambda path: calls.append(path.name) or real(path))
