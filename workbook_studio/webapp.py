@@ -343,10 +343,12 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.get("/api/session")
     async def session():
+        from . import auto_update
+
         current = await run_in_threadpool(versions.code_version)
         return JSONResponse(
             {"app": "workbook-studio", "token": token, "version": started_version,
-             "outdated": current != started_version},
+             "outdated": current != started_version, "update": auto_update.recent()},
             headers={"Cache-Control": "no-store"},
         )
 

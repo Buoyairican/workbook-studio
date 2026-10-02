@@ -67,9 +67,9 @@ async function api(path, options={}) {
   return data;
 }
 
-function toast(message) {
+function toast(message, ms = 3500) {
   const element = $('#toast'); element.textContent = message; element.classList.remove('hidden');
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => element.classList.add('hidden'), 3500);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => element.classList.add('hidden'), ms);
 }
 
 function bookState(project) {
@@ -2568,6 +2568,13 @@ function showUpdateBanner(show) {
   document.body.prepend(bar);
   $('#restart-studio').addEventListener('click', restartStudio);
 }
+// What the desktop icon's automatic update did, told once per update.
+function showSelfUpdate(update) {
+  if (!update?.message) return;
+  const key = `studio-update-${update.at}`;
+  try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch { /* private window */ }
+  toast(update.message, update.state === 'blocked' ? 15000 : 8000);
+}
 async function checkForUpdate() {
   if (Date.now() - (checkForUpdate.last || 0) < 15000) return;
   checkForUpdate.last = Date.now();
@@ -2594,6 +2601,7 @@ window.addEventListener('focus', checkForUpdate);
   try {
     const session = await api('/api/session'); state.token = session.token;
     state.version = session.version; showUpdateBanner(!!session.outdated); checkForUpdate.last = Date.now();
+    showSelfUpdate(session.update);
     const requested = new URLSearchParams(location.search).get('project');
     history.replaceState({view:'home'}, '');
     // Show Studio at once; the books and formats arrive together.

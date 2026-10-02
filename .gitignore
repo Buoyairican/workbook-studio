@@ -10,3 +10,5 @@ tmp/
 .pytest_cache/
 
 Claude Project Files/
+.studio-update.json
+no-auto-update.txt
