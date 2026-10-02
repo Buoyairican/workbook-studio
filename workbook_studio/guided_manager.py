@@ -25,6 +25,7 @@ from .guided_runtime import GuidedBook, GuidedRuntime
 from .guided_store import GuidedStore
 from .format_v2_store import FormatV2Store
 from .models import StudioError
+from .store_cache import folder_identity
 from .block_grid import grid_blocks, install as install_grid
 
 
@@ -103,6 +104,10 @@ class GuidedManager:
         # validation is deterministic, and the Library asks for every block
         # each time it opens.
         self._package_cache: dict[tuple, Any] = {}
+        # Whether a Book Format's proof is current, by the exact library on
+        # disk: checking it rebuilds the whole format (about a second each).
+        self._format_active_cache: dict[tuple, tuple[tuple, bool]] = {}
+        self._format_active_lock = threading.Lock()
         # While one Library page is assembled, its reads share one snapshot.
         self._reading = threading.local()
         self.implementation_sha256 = proof_implementation_fingerprint()
@@ -150,7 +155,31 @@ class GuidedManager:
         return {**record, "active": self._active(record)}
 
     def _format_active(self, record: dict) -> bool:
-        """A V2 format is active only while its exact whole-book proof is current."""
+        """A V2 format is active only while its exact whole-book proof is current.
+
+        The answer depends only on the record and the two library folders, so
+        it is reused until any file in either folder changes.
+        """
+        try:
+            key = (record["id"], record["version"], record.get("sha256"),
+                   record.get("format_fingerprint"))
+        except (KeyError, TypeError):
+            return False
+        library = folder_identity(self.store.root, self.format_store.root)
+        with self._format_active_lock:
+            cached = self._format_active_cache.get(key)
+        if library is not None and cached is not None and cached[0] == library:
+            return cached[1]
+        active, settled = self._format_active_now(record)
+        if library is not None and settled:
+            with self._format_active_lock:
+                if len(self._format_active_cache) > 500:
+                    self._format_active_cache.clear()
+                self._format_active_cache[key] = (library, active)
+        return active
+
+    def _format_active_now(self, record: dict) -> tuple[bool, bool]:
+        """(active, settled); an answer reached through any error is not settled."""
         try:
             from .format_v2_catalog import (
                 compile_format_record,
@@ -161,7 +190,7 @@ class GuidedManager:
             if (not isinstance(activation, dict) or activation.get("enabled") is not True
                     or activation.get("definition_sha256") != record.get("sha256")
                     or activation.get("format_fingerprint") != record.get("format_fingerprint")):
-                return False
+                return False, True
             category, _ = compile_format_record(record, self, self.format_store)
             runtime_fingerprint = category.runtime.fingerprint()
             proof_implementation = format_v2_proof_implementation_fingerprint()
@@ -172,9 +201,9 @@ class GuidedManager:
                 and report.get("runtime_fingerprint") == runtime_fingerprint
                 and report.get("proof_implementation_sha256") == proof_implementation
                 and report.get("format_fingerprint") == record.get("format_fingerprint")
-            )
+            ), True
         except (StudioError, OSError, ValueError, TypeError, KeyError):
-            return False
+            return False, False
 
     def _with_format_activity(self, record: dict) -> dict:
         activation = self.format_store.activation(record["id"], record["version"])

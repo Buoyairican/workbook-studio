@@ -777,11 +777,30 @@ class WorkbookService:
         if not self.projects_root.is_dir():
             return ()
         projects = []
-        for child in self.projects_root.iterdir():
-            if child.name.startswith(".") or not (child / "meta.json").is_file():
+        try:
+            children = list(self.projects_root.iterdir())
+        except OSError:
+            return ()
+        for child in children:
+            try:
+                if child.name.startswith(".") or not (child / "meta.json").is_file():
+                    continue
+            except OSError:
                 continue
             try:
-                projects.append(self.snapshot(child))
+                try:
+                    projects.append(self.snapshot(child))
+                except StudioError:
+                    raise
+                except Exception as unexpected:
+                    # One damaged book must never hide the others: show it
+                    # with the problem, and keep the details for Claude.
+                    from .error_log import record
+                    record(self.projects_root, unexpected, f"checking book {child.name}")
+                    raise StudioError(
+                        "project_unreadable", "Studio could not read this book's files.",
+                        details=(f"{type(unexpected).__name__}: {unexpected}"[:300],),
+                    ) from None
             except StudioError as exc:
                 projects.append(ProjectSnapshot(
                     project_id=child.name,
@@ -852,12 +871,13 @@ class WorkbookService:
             self._snapshots.pop(Path(project).name, None)
 
     def warm_up(self) -> None:
-        """Check every book once in the background, so the first list is instant."""
+        """Check every book and Book Format once in the background, so first clicks are instant."""
         def run():
-            try:
-                self.list_projects()
-            except Exception:   # a warm-up never matters for correctness
-                pass
+            for warm in (self.list_projects, self.public_definitions):
+                try:
+                    warm()
+                except Exception:   # a warm-up never matters for correctness
+                    pass
 
         threading.Thread(target=run, name="studio-warm-up", daemon=True).start()
 
