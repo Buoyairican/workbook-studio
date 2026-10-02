@@ -13,7 +13,9 @@ Some words the user reads first.
 
 ```json
 {"studio": "block", "id": "cat-count", "name": "Cat Count", "size": "Medium · 1/3 page",
- "goal": "Count the cat pictures (cvc-cat) in a row of 3 to 8 and write the number."}
+ "goal": "Count the cat pictures (cvc-cat) in a row of 3 to 8 and write the number.",
+ "checks": ["there are 3 to 8 cats"], "studio_works_out": ["the number of cats"],
+ "review": ["the row looks tidy"]}
 ```
 
 ```json
@@ -120,7 +122,11 @@ def test_one_pasted_plan_fills_format_block_and_book_forms(tmp_path):
             assert page.locator('#library-form input[name="id"]').input_value() == "cat-count"
             assert page.locator('#library-form input[name="label"]').input_value() == "Cat Count"
             assert page.locator("#block-lab-size").input_value() == "one_third"
-            assert "cvc-cat" in page.locator("#block-lab-goal").input_value()
+            goal = page.locator("#block-lab-goal").input_value()
+            assert "cvc-cat" in goal
+            assert ("Page rules. Studio checks on every page: there are 3 to 8 cats. Studio works "
+                    "out itself: the number of cats. A person checks (review): the row looks "
+                    "tidy.") in goal
             assert prompts[0]["id"] == "cat-count" and prompts[0]["size"] == "one_third"
             assert page.locator("#block-lab-prompt").input_value() == "EXACT INSTRUCTIONS"
 

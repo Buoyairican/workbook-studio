@@ -594,6 +594,8 @@ def build_block_ai_prompt(
         "\"check\", \"each\": \"items\", \"rule\": \"names_picture(item.word, item.picture)\", "
         "\"message\": \"Each word must name its picture.\", \"broken\": {\"items\": [{\"word\": \"dog\", \"picture\": \"red-apple\"}]}}. Made-up practice words are not real "
         "words: do not require is_word for them.",
+        "- If the goal lists page rules, turn every one into a rule: \"Studio checks\" into "
+        "check, \"Studio works out\" into calculate, \"A person checks\" into review.",
         "- Check and calculate formulas are the only expressions allowed, and only inside "
         "rules.assertions.",
         "- The answer must be derivable from the content. indexed_choice must point inside the actual "
