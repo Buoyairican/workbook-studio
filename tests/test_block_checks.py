@@ -690,6 +690,39 @@ def test_a_broken_example_must_still_be_valid_content():
                for item in found)
 
 
+def _sad_face_package(check):
+    package = feeling_package()
+    package["fixtures"]["maximum"]["choices"][3] = "Sad"
+    package["rules"]["assertions"] += [check, {
+        "type": "calculate", "field": "answer_index",
+        "formula": "index_of(choices, first(filter(choices, item == 'Sad')))"}]
+    return package
+
+
+def test_a_rule_whose_broken_example_leaves_nothing_to_work_out_still_proves_itself():
+    # "Exactly one choice is Sad" broken leaves no Sad choice to find: Studio cannot
+    # work out the answer either, and refuses that page with this rule's message.
+    package = _sad_face_package({
+        "type": "check", "rule": "count(choices, item == 'Sad') == 1",
+        "message": "Exactly one choice is Sad.", "broken": {"choices": ["Happy", "Glad", "Angry"]}})
+    saved = validate_block_package(package, **inventory())
+    page = {**package["fixtures"]["normal"], "choices": ["Happy", "Glad", "Angry"]}
+    with pytest.raises(BlockPackageValidationError) as caught:
+        saved.validate_content(page)
+    assert "Exactly one choice is Sad." in caught.value.diagnostics[0].message
+
+
+def test_a_broken_example_that_only_breaks_a_calculation_is_still_refused():
+    package = _sad_face_package({
+        "type": "check", "rule": "length(question) > 0", "message": "Write a question.",
+        "broken": {"choices": ["Happy", "Glad"]}})
+    with pytest.raises(BlockPackageValidationError) as caught:
+        validate_block_package(package, **inventory())
+    assert [(item.code, item.path) for item in caught.value.diagnostics] == [
+        ("rules.check_broken", "$.rules.assertions[2].broken")]
+    assert "cannot be worked out" in caught.value.diagnostics[0].message
+
+
 def test_setting_a_field_studio_works_out_does_not_break_anything():
     found = _refusal(_with({"type": "check", "rule": "total <= 160", "message": "Keep it small.",
                             "broken": {"total": 999}}))

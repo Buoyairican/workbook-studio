@@ -333,7 +333,10 @@ def _block_line(record: dict) -> str:
     if ages is None:
         report = (record.get("proof") or {}).get("report") or {}
         ages = report.get("age_bands")
-    status = "active" if record.get("active") else "needs Retest & activate"
+    # A saved block's print test is what lets a format use it; "active" only
+    # describes the old Guided blocks and is false for every block package.
+    ready = record.get("available_for_formats", record.get("active"))
+    status = "active" if ready else "needs Retest & activate"
     size = SIZE_NAMES.get(spec.get("size"), "classic/other")
     assets = spec.get("assets") or {}
     line = (f"- `{record['id']}` v{record['version']} — {record.get('label', '')} · {size} · "

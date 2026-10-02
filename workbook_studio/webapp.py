@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import secrets
 import sys
 import os
@@ -20,18 +21,32 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.concurrency import run_in_threadpool
 
-from .models import BookSpec, ProjectSnapshot, StudioError
+from .models import BookSpec, ProjectSnapshot, Stage, StudioError
 from .generation import AnthropicProvider, WindowsCredentialStore, run_generation
 from .service import WorkbookService
 
 
+_FENCED = re.compile(r"^```[a-zA-Z]*[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.S | re.M)
+
+
 def _unfenced(payload: str) -> str:
-    """Accept a package pasted with or without one surrounding Markdown fence."""
-    payload = payload.strip()
+    """Accept a package pasted as it is, in one Markdown fence, or with a sentence around it.
+
+    ChatGPT often writes "Here is your block:" before the code; the code is
+    what Studio checks, so that sentence must not make the paste fail.
+    """
+    payload = payload.strip().lstrip("\ufeff")
+    fences = list(_FENCED.finditer(payload))
+    if len(fences) == 1:
+        return fences[0].group(1).strip()
     if payload.startswith("```") and payload.endswith("```"):
         lines = payload.splitlines()
         if len(lines) >= 3:
-            payload = "\n".join(lines[1:-1]).strip()
+            return "\n".join(lines[1:-1]).strip()
+    if not fences and not payload.startswith("{"):
+        start, end = payload.find("{"), payload.rfind("}")
+        if 0 <= start < end:
+            return payload[start:end + 1]
     return payload
 
 
@@ -294,9 +309,11 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
                 return JSONResponse(status_code=403, content={"error": "Reload Studio and try again."})
             if (request.url.path.endswith("/answers") or "/answers/" in request.url.path
                     or "/repair/batches/" in request.url.path
+                    or request.url.path.endswith("/title-pdf")
                     or request.url.path.startswith("/api/library/")):
                 try:
-                    if request.url.path.startswith("/api/library/v2/title-pdfs"):
+                    if (request.url.path.startswith("/api/library/v2/title-pdfs")
+                            or request.url.path.endswith("/title-pdf")):
                         limit = 20 * 1024 * 1024
                     elif request.url.path.startswith("/api/library/v2/fonts"):
                         limit = 10 * 1024 * 1024
@@ -897,10 +914,15 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.get("/api/projects/{project_id}/repair")
     def repair_report(project_id: str):
-        return JSONResponse(
-            {"repair": service.overflow_repair(project_id)},
-            headers={"Cache-Control": "no-store"},
-        )
+        try:
+            report = service.overflow_repair(project_id)
+        except StudioError as exc:
+            # Books made with a Book Format have nothing to repair here; saying so
+            # plainly keeps the browser from logging every book it opens as an error.
+            if exc.code != "unsupported_repair":
+                raise
+            report = None
+        return JSONResponse({"repair": report}, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/projects/{project_id}/repair/batches/{batch_number}")
     def repair_batch(project_id: str, batch_number: int):
@@ -933,7 +955,24 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
 
     @app.post("/api/projects/{project_id}/build")
     def start_build(project_id: str):
-        service.validate_build(project_id)
+        try:
+            service.validate_build(project_id)
+        except StudioError:
+            # A book with unwritten batches fails because a batch file is missing,
+            # which reads as "cannot be read"; say which batches to write instead.
+            snapshot = service.snapshot(project_id)
+            content = next((stage for stage in snapshot.stages
+                            if stage.stage == Stage.CONTENT), None)
+            missing = [number for number in range(1, (content.total if content else 0) + 1)
+                       if number not in snapshot.completed_batches]
+            if not missing:
+                raise
+            shown = ", ".join(str(number) for number in missing[:12])
+            more = f" and {len(missing) - 12} more" if len(missing) > 12 else ""
+            raise StudioError(
+                "content_incomplete", "Write every page before making the PDF.",
+                details=(f"Content batches still to write: {shown}{more}.",),
+                stage=Stage.CONTENT) from None
         with job_lock:
             running = active_job(project_id)
             if running is not None:
@@ -1027,8 +1066,10 @@ def create_app(projects_root: Path, *, provider_factory=None, credential_store=N
             try:
                 provider = None
                 if selected != "build":
-                    key = ai_providers.get_key(credential_store, ai["provider"])
-                    if not key and ai_providers.PROVIDERS[ai["provider"]]["needs_key"]:
+                    needs_key = ai_providers.PROVIDERS[ai["provider"]]["needs_key"]
+                    # A provider without keys (Ollama) never needs the key store.
+                    key = ai_providers.get_key(credential_store, ai["provider"]) if needs_key else None
+                    if not key and needs_key:
                         raise StudioError("api_key_required", "The saved API key is missing.")
                     provider = ai_providers.make_provider(ai, key, provider_factory)
                 run_generation(

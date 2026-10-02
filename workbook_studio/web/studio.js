@@ -237,6 +237,7 @@ async function uploadTitlePdf(file) {
   const project = state.current; if (!project || !file) return;
   const label = $('#title-pdf-choose'); if (label) label.textContent = 'Checking the title page…';
   try {
+    if (file.size > 20 * 1024 * 1024) throw new Error(`This PDF is ${(file.size / 1048576).toFixed(1)} MB; a title page can be at most 20 MB. Export it again with smaller pictures.`);
     state.titlePdf = await api(`/api/projects/${encodeURIComponent(project.id)}/title-pdf`, {method:'POST', body:file, raw:true});
     state.current = await api(`/api/projects/${encodeURIComponent(project.id)}`);
     renderProject();

@@ -231,10 +231,13 @@ def _json_contract(block_id: str, label: str, size: str, version: int,
         },
         "shell": {"instruction": "instruction",
                   **({"icon": icons[0].id} if icons else {})},
+        # Only what this example uses: listing every installed asset here made the
+        # prompt huge for a big library, and models copied the list, so the block
+        # then needed every icon in any format that used it.
         "assets": {
-            "icons": [{"id": item.id, "version": item.version} for item in icons],
-            "pictures": [{"id": item.id, "version": item.version} for item in pictures],
-            "fonts": [{"id": item.id, "version": item.version} for item in fonts],
+            "icons": [{"id": item.id, "version": item.version} for item in icons[:1]],
+            "pictures": [],
+            "fonts": [{"id": item.id, "version": item.version} for item in fonts[:1]],
         },
         "layout": {
             "type": "stack",
@@ -478,7 +481,8 @@ def build_block_ai_prompt(
         "INSTALLED ICONS AVAILABLE TO THIS BLOCK",
         *_asset_lines(selected_icons, "No icons selected. The layout must not contain an icon node."),
         "Use only these icon IDs, and copy every used ID and exact version into assets.icons. "
-        "Do not include SVG or an asset path.",
+        "List only the icons the block uses: a Book Format must include every icon its blocks "
+        "list. Do not include SVG or an asset path.",
         "",
         "INSTALLED PICTURES AVAILABLE TO THIS BLOCK",
         *_asset_lines(
@@ -486,7 +490,8 @@ def build_block_ai_prompt(
             "No pictures selected. The layout must not contain a picture node.",
         ),
         "Use only these picture IDs, and copy every used ID and exact version into "
-        "assets.pictures. Do not include PNG bytes, a data URL, filename, or asset path. "
+        "assets.pictures (only the pictures the block uses). Do not include PNG bytes, a data "
+        "URL, filename, or asset path. "
         "Studio supplies the validated transparent PNG and pins its exact version.",
         "",
         "INSTALLED FONTS AVAILABLE TO THIS BLOCK",
