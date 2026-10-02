@@ -574,6 +574,16 @@ def build_block_ai_prompt(
         "- 1), word)\"}, then {\"type\": \"calculate\", \"field\": \"shown\", \"formula\": "
         "\"hide(word, gap)\"} and {\"type\": \"calculate\", \"field\": \"missing\", \"formula\": "
         "\"word[gap]\"}.",
+        "- Studio knows English words: is_word, word_level, syllables, rhymes, sounds, "
+        "vowel_sounds and names_picture check what spelling alone cannot. Examples: {\"type\": "
+        "\"check\", \"each\": \"words\", \"rule\": \"is_word(item) and word_level(item) <= 20\", "
+        "\"message\": \"Use only real, everyday words.\"}; {\"type\": \"check\", \"each\": "
+        "\"pairs\", \"rule\": \"rhymes(item.left, item.right)\", \"message\": \"Each pair must "
+        "rhyme.\"}; {\"type\": \"check\", \"each\": \"words\", \"rule\": \"'short a' in "
+        "vowel_sounds(item)\", \"message\": \"Every word needs the short a sound.\"}; {\"type\": "
+        "\"check\", \"each\": \"items\", \"rule\": \"names_picture(item.word, item.picture)\", "
+        "\"message\": \"Each word must name its picture.\"}. Made-up practice words are not real "
+        "words: do not require is_word for them.",
         "- Check and calculate formulas are the only expressions allowed, and only inside "
         "rules.assertions.",
         "- The answer must be derivable from the content. indexed_choice must point inside the actual "

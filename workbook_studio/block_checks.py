@@ -39,6 +39,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from typing import Any
 
+from . import word_facts
+
 MAX_RULE_CHARS = 500
 MAX_MESSAGE_CHARS = 240
 MAX_DEPTH = 40
@@ -617,6 +619,22 @@ FUNCTIONS: dict[str, tuple[int, int | None, tuple[int, ...], str]] = {
     "fixed": (2, 2, (), "fixed(number, decimals): the number as text with exactly that many "
                         "decimals, e.g. fixed(3.5, 2) is '3.50'"),
     "repeat": (2, 2, (), "repeat(text, count): the text written count times"),
+    "is_word": (1, 1, (), "is_word(text): every word in it is a real English word"),
+    "word_level": (1, 1, (), "word_level(text): how common its rarest word is: 10 the most "
+                             "common words, 20 and 35 everyday words, 50 to 70 rarer ones, "
+                             "99 not a word Studio knows"),
+    "syllables": (1, 1, (), "syllables(text): how many syllables it has"),
+    "rhymes": (2, 2, (), "rhymes(word, word): two different words that rhyme"),
+    "sounds": (1, 1, (), "sounds(text): its sounds as CMU symbols, e.g. cat is "
+                         "['K', 'AE', 'T']"),
+    "vowel_sounds": (1, 1, (), "vowel_sounds(text): its vowel sounds in order, from: short a, "
+                               "short e, short i, short o, short u, long a, long e, long i, "
+                               "long o, long u, long oo, short oo, ar, or, er, aw, ow, oy, "
+                               "schwa; e.g. happy is ['short a', 'long e']"),
+    "picture_words": (1, 1, (), "picture_words(picture or icon ID): the words it names, e.g. "
+                                "'red-apple' names 'red', 'apple' and 'red apple'"),
+    "names_picture": (2, 2, (), "names_picture(word, picture or icon ID): the word names that "
+                                "picture (apples names red-apple)"),
 }
 FUNCTIONS["len"] = FUNCTIONS["length"]
 
@@ -647,11 +665,25 @@ _SIMPLE = {
     "ceil": lambda x: math.ceil(_want(x, "number", "ceil()")),
     "characters": lambda x: list(_want(x, "text", "characters()")),
 }
+def _facts(question: Any) -> Any:
+    """A word_facts question whose plain reasons become RuleErrors."""
+    def ask(*values: Any) -> Any:
+        try:
+            return question(*values)
+        except word_facts.WordError as error:
+            raise RuleError(str(error)) from None
+    return ask
+
+
+_WORD_FACTS = {name: _facts(getattr(word_facts, name)) for name in (
+    "is_word", "word_level", "syllables", "rhymes", "sounds", "vowel_sounds",
+    "picture_words", "names_picture")}
+
 _PLAIN = {
     "contains": _contains, "index_of": _find, "range": _range, "slice": _slice,
     "join": _join, "split": _split, "replace": _replace, "round": _round,
     "hide": _hide, "shuffle": _shuffle, "scramble": _scramble, "pick": _pick,
-    "fixed": _fixed, "repeat": _repeat,
+    "fixed": _fixed, "repeat": _repeat, **_WORD_FACTS,
     "starts_with": lambda t, s: _want(t, "text", "starts_with()").startswith(_want(s, "text", "starts_with()")),
     "ends_with": lambda t, s: _want(t, "text", "ends_with()").endswith(_want(s, "text", "ends_with()")),
 }
