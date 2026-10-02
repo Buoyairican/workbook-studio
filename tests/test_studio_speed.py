@@ -106,3 +106,33 @@ def test_one_unreadable_book_never_hides_the_others(tmp_path, monkeypatch):
     listed = {item.project_id: item for item in service.list_projects()}
     assert set(listed) == {"Good", "Broken"}
     assert "could not read this book" in listed["Broken"].stages[0].message
+
+
+def test_pdf_margin_checks_run_one_at_a_time(monkeypatch):
+    import threading
+    import time
+
+    from kidsbook import export
+    from workbook_studio import format_v2_runtime, pdf_safety, pdf_slim, structured_runtime
+
+    pdf_slim.install()
+    for module in (export, structured_runtime.pdf_export, format_v2_runtime.pdf_export):
+        assert module._margin_scan._studio_one_at_a_time
+
+    running, overlaps = [], []
+
+    def slow_scan(*args, **kwargs):
+        running.append(1)
+        overlaps.append(len(running))
+        time.sleep(0.05)
+        running.pop()
+        return [], []
+
+    monkeypatch.setattr(export, "_margin_scan", slow_scan)
+    pdf_safety.install()
+    threads = [threading.Thread(target=export._margin_scan) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert overlaps == [1, 1, 1, 1]       # pdfium crashes Studio when two run together

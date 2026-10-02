@@ -1,5 +1,9 @@
 """UI-independent application layer for the local Workbook Studio."""
 
+from .pdf_safety import install as _install_pdf_safety
+
+_install_pdf_safety()     # before any module keeps its own copy of the PDF checks
+
 from .models import (
     BookSpec,
     GenerationMode,
