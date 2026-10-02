@@ -57,6 +57,8 @@ def load(root: Path) -> dict:
         data = json.loads((Path(root) / SETTINGS).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
+    if not isinstance(data, dict):
+        data = {}                    # a damaged settings file means "nothing chosen yet"
     provider = data.get("provider") if data.get("provider") in PROVIDERS else "anthropic"
     preset = PROVIDERS[provider]
     return {"provider": provider,

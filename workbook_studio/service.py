@@ -90,6 +90,9 @@ class WorkbookService:
 
         install_grid()       # classic blocks may carry a dot-grid layout
         install_slim()       # smaller print PDFs: pictures kept at 300 per inch
+        from .runtime_safety import install as install_runtime_safety
+
+        install_runtime_safety()   # a damaged build record never stops a book opening
         base_registry = registry or default_registry()
         self.guided_manager = None
         # project name -> (registry, file signature, snapshot); see snapshot().
@@ -938,7 +941,7 @@ class WorkbookService:
     def _snapshot(self, path: Path) -> ProjectSnapshot:
         try:
             meta = json.loads((path / "meta.json").read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:    # ValueError: bad JSON or unreadable bytes
             raise StudioError(
                 "invalid_project",
                 "The workbook project metadata cannot be read.",
