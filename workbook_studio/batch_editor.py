@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from .answer_space import give_room
 from .models import Stage, StudioError
 from .stages import _parse_response
 from .storage import atomic_write_bytes, atomic_write_json
@@ -440,6 +441,7 @@ def save_batch(service, project, number: int, text: str, expected_sha256: str) -
             raise StudioError("invalid_response", "Paste one complete JSON object.",
                               stage=Stage.CONTENT)
         service._check_chains(book.runtime, Stage.CONTENT, data)
+        give_room(data)
         updated = _checked(book, number, saved, data)
         if updated == saved:
             return {"batch_number": number, "changed": False, "pages": []}

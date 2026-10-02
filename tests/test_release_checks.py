@@ -93,3 +93,44 @@ def test_ollama_needs_no_key_store(tmp_path, monkeypatch):
             time.sleep(0.05)
     assert job["state"] == "complete", job
     assert len(ran) == 1
+
+
+def _passage_lines(book) -> list[int]:
+    lines = []
+    for path in sorted((book.path / "content").glob("batch-*.json")):
+        for page in json.loads(path.read_text(encoding="utf-8"))["pages"]:
+            lines += [slot["content"]["answer_lines"] for slot in page["slots"]
+                      if slot["block"]["id"] == "classic-read-passage"]
+    return lines
+
+
+def test_read_and_answer_pages_get_room_to_write(tmp_path, monkeypatch):
+    # The writer asked for one line per question; a full page then printed one
+    # line under a big empty frame.  Studio gives each question three.
+    import fill4_book
+
+    service, book = fill4_book.written_book(tmp_path / "books", monkeypatch)
+    assert _passage_lines(book) and set(_passage_lines(book)) == {3}
+
+
+def test_an_edited_page_gets_room_to_write_and_old_books_stay_as_saved(tmp_path, monkeypatch):
+    import fill4_book
+
+    service, book = fill4_book.written_book(tmp_path / "books", monkeypatch)
+    path = sorted((book.path / "content").glob("batch-*.json"))[0]
+    batch = json.loads(path.read_text(encoding="utf-8"))
+    passages = [slot["content"] for page in batch["pages"] for slot in page["slots"]
+                if slot["block"]["id"] == "classic-read-passage"]
+    assert passages
+    for content in passages:
+        content["answer_lines"] = 1                      # as a book saved before this change
+    path.write_text(json.dumps(batch), encoding="utf-8")
+    assert 1 in _passage_lines(book)                     # nothing rewrites a saved book
+
+    opened = service.open_page_batch(book.project_id, 1)
+    edited = opened["batch"]
+    passage = next(slot["content"] for page in edited["pages"] for slot in page["slots"]
+                   if slot["block"]["id"] == "classic-read-passage")
+    passage["questions"][-1] = "What did you like best?"
+    service.save_page_batch(book.project_id, 1, json.dumps(edited), opened["sha256"])
+    assert set(_passage_lines(book)) == {3}
