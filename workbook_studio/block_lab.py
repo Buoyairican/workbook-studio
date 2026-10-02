@@ -15,6 +15,7 @@ from typing import Any
 
 from kidsbook import config as C
 
+from . import block_checks
 from .block_packages import (
     PACKAGE_KIND,
     SCHEMA_VERSION,
@@ -538,6 +539,22 @@ def build_block_ai_prompt(
         f"- Assertion types: {assertions}.",
         "- nonblank: {type, field}; distinct: {type, field, case_insensitive}; "
         "member: {type, value_field, array_field}; equals: {type, left_field, right_field}.",
+        "- check: {type, rule, message, each?}. Studio itself checks every page against it, so the "
+        "book-writing model cannot get it wrong. rule is a small formula over the content fields that "
+        "gives true or false; message is one plain sentence telling the writer what to fix. With "
+        "\"each\": \"<list field>\" the rule is checked once per item, as item (and index, from 0).",
+        "- Add a check for every rule a page must keep that can be counted, compared or spelled out: "
+        "totals, how many items, letters and lengths, no repeats, the answer being among the choices. "
+        "Rules that need judgement (fun, age-appropriate, matching a picture) belong in content_prompt.",
+        "- Formula syntax: field names, item.field, list[0], numbers, \"text\", true, false, "
+        "+ - * / %, == != < <= > >=, in, not in, and, or, not, brackets. Functions:",
+        block_checks.language_help(),
+        "- Examples: {\"type\": \"check\", \"rule\": \"sum(numbers) == total\", \"message\": \"The numbers "
+        "must add up to the total.\"}; {\"type\": \"check\", \"each\": \"words\", \"rule\": "
+        "\"length(item) == 3 and cv_pattern(item) == 'CVC'\", \"message\": \"Every word must be a "
+        "3-letter consonant-vowel-consonant word.\"}; {\"type\": \"check\", \"rule\": \"count(items, "
+        "item.group == 'both') >= 1\", \"message\": \"At least one item must belong to both groups.\"}.",
+        "- Check formulas are the only expressions allowed, and only inside rules.assertions.",
         "- The answer must be derivable from the content. indexed_choice must point inside the actual "
         "choices array. Do not reveal the answer in visible question text.",
         "",
