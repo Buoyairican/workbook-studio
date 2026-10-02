@@ -1,6 +1,6 @@
-"""Block rules written as small formulas, checked by Studio itself.
+"""Block rules and calculated fields written as small formulas, run by Studio itself.
 
-A block package may carry rules such as
+A block package may carry, in ``rules.assertions``, rules Studio checks:
 
     {"type": "check", "rule": "sum(numbers) == total",
      "message": "The numbers must add up to the total."}
@@ -8,18 +8,31 @@ A block package may carry rules such as
     {"type": "check", "each": "words", "rule": "length(item) == 3",
      "message": "Every word must have exactly 3 letters."}
 
-in ``rules.assertions``.  Studio checks them on the block's fixtures before
-the block can be saved, and on every batch pasted into a book, so a page
-that breaks a rule never reaches the PDF.  The rule's own message is what
-the person (and ChatGPT) is shown.
+and fields Studio works out itself, so the writer can never get them wrong:
+
+    {"type": "calculate", "field": "total", "formula": "sum(numbers)"}
+
+    {"type": "calculate", "each": "problems", "field": "answer",
+     "formula": "item.a + item.b"}
+
+Calculations run in order and replace whatever the writer put in the field;
+checks run after them.  Both are tested on the block's fixtures before the
+block can be saved, and run on every batch pasted into a book, so a page
+that breaks a rule, or a wrong total, never reaches the PDF.
 
 The formulas are data, never code: this module has its own small parser and
 evaluator, knows only the functions listed in ``FUNCTIONS``, and stops any
 formula that grows too large or does too much work.
+
+Books are pinned to the source of their blocks' callbacks, so nothing here
+becomes a callback: Studio's fixed block code calls into this module through
+the names ``install`` replaces, and changing this file never locks a book.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from decimal import ROUND_HALF_UP, Decimal
@@ -30,6 +43,7 @@ MAX_RULE_CHARS = 500
 MAX_MESSAGE_CHARS = 240
 MAX_DEPTH = 40
 MAX_STEPS = 200_000
+MAX_TOTAL_STEPS = 1_000_000
 MAX_ITEMS = 10_000
 MAX_TEXT = 20_000
 MAX_NUMBER = 10 ** 15
@@ -139,8 +153,16 @@ class _Parser:
     def negation(self) -> tuple:
         if self.peek("not"):
             self.take()
-            return ("not", self.negation())
+            return ("not", self.nested(self.negation))
         return self.comparison()
+
+    def nested(self, step) -> tuple:
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            raise RuleError("The rule is nested too deeply. Split it into simpler rules.")
+        node = step()
+        self.depth -= 1
+        return node
 
     def comparison(self) -> tuple:
         first = self.sums()
@@ -171,7 +193,7 @@ class _Parser:
     def unary(self) -> tuple:
         if self.peek("-"):
             self.take()
-            return ("negative", self.unary())
+            return ("negative", self.nested(self.unary))
         return self.postfix(self.primary())
 
     def postfix(self, node: tuple) -> tuple:
@@ -223,14 +245,37 @@ class _Parser:
             return found
 
 
-@lru_cache(maxsize=512)
-def parse(text: str) -> tuple:
+def parse(text: Any) -> tuple:
     """The formula as a tree, or ``RuleError`` saying what is wrong with it."""
-    if not isinstance(text, str) or not text.strip():
+    if not isinstance(text, str):
+        raise RuleError("A formula must be written as text in quotes.")
+    if not text.strip():
         raise RuleError("The rule is empty.")
     if len(text) > MAX_RULE_CHARS:
         raise RuleError(f"A rule can be at most {MAX_RULE_CHARS} characters. Split it into simpler rules.")
-    return _Parser(text).parse()
+    return _parsed(text)
+
+
+def _deepest(tree: tuple) -> int:
+    """How many nodes deep ``tree`` goes, counted without recursion."""
+    deepest, stack = 0, [(tree, 1)]
+    while stack:
+        node, depth = stack.pop()
+        deepest = max(deepest, depth)
+        for part in node[1:]:
+            children = part if isinstance(part, list) else [part]
+            stack.extend((child, depth + 1) for child in children if isinstance(child, tuple))
+    return deepest
+
+
+@lru_cache(maxsize=512)
+def _parsed(text: str) -> tuple:
+    tree = _Parser(text).parse()
+    # Long chains such as "- - - - x" or "a + a + a ..." are nested too, and
+    # working them out goes one level deeper in Python for every link.
+    if _deepest(tree) > 2 * MAX_DEPTH:
+        raise RuleError("The rule is nested too deeply. Split it into simpler rules.")
+    return tree
 
 
 # =============================================================================================
@@ -370,7 +415,7 @@ def _contains(where: Any, what: Any) -> bool:
     if isinstance(where, str):
         return _want(what, "text", "contains()") in where
     if isinstance(where, dict):
-        return what in where
+        return isinstance(what, str) and what in where
     return any(_equal(item, what) for item in _want(where, "list", "contains()"))
 
 
@@ -434,6 +479,83 @@ def _length(value: Any) -> int:
     raise RuleError(f"length() needs a list or text, not {_kind(value)}.")
 
 
+def _stored(value: Any) -> Any:
+    """A fresh JSON copy of ``value``, numbers tidied as a page should print them."""
+    if _is_number(value):
+        return _number(round(value, 9) if isinstance(value, float) else value)
+    if isinstance(value, list):
+        return [_stored(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _stored(item) for name, item in value.items()}
+    return value
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(_stored(value), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+# Studio's "random" choices are worked out from the content, never from a clock,
+# so the same page always gets the same order and the answer key never drifts.
+def _draw(key: Any, salt: Any, below: int) -> int:
+    digest = hashlib.sha256(_canonical([key, salt]).encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") % below
+
+
+def _mixed(values: list, key: Any) -> list:
+    order = list(values)
+    for at in range(len(order) - 1, 0, -1):
+        other = _draw(key, at, at + 1)
+        order[at], order[other] = order[other], order[at]
+    return order
+
+
+def _shuffle(value: Any, key: Any = None) -> Any:
+    if isinstance(value, str):
+        return "".join(_mixed(list(value), value if key is None else key))
+    return _mixed(_want(value, "list", "shuffle()"), value if key is None else key)
+
+
+def _scramble(text: Any, key: Any = None) -> str:
+    letters = list(_want(text, "text", "scramble()"))
+    for attempt in range(20):
+        mixed = _mixed(letters, [text if key is None else key, attempt])
+        if mixed != letters or len(set(letters)) < 2:
+            return "".join(mixed)
+    return "".join(letters[1:] + letters[:1])
+
+
+def _pick(values: Any, key: Any = None) -> Any:
+    if not _want(values, "list", "pick()"):
+        raise RuleError("pick() needs a list with something in it.")
+    return values[_draw(values if key is None else key, "pick", len(values))]
+
+
+def _hide(text: Any, position: Any, mark: Any = "_") -> str:
+    _want(text, "text", "hide()")
+    if not isinstance(mark, str) or len(mark) > 10:
+        raise RuleError("hide() needs a short text to show instead, such as '_'.")
+    at = _whole(position, "hide()")
+    if not -len(text) <= at < len(text):
+        raise RuleError(f"Position {at} is outside '{text[:30]}'.")
+    at %= len(text)
+    return text[:at] + mark + text[at + 1:]
+
+
+def _fixed(value: Any, decimals: Any) -> str:
+    places = _whole(decimals, "fixed()")
+    if not 0 <= places <= 6:
+        raise RuleError("fixed() keeps 0 to 6 decimal places.")
+    number = Decimal(str(_want(value, "number", "fixed()")))
+    return f"{number.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP):f}"
+
+
+def _repeat(text: Any, count: Any) -> str:
+    times = _whole(count, "repeat()")
+    if times < 0 or times * len(_want(text, "text", "repeat()")) > MAX_TEXT:
+        raise RuleError("repeat() would make too long a text.")
+    return text * times
+
+
 # name: (fewest arguments, most arguments or None, arguments worked out once per item, plain help)
 FUNCTIONS: dict[str, tuple[int, int | None, tuple[int, ...], str]] = {
     "length": (1, 1, (), "length(x): how many items in a list, or letters in a text"),
@@ -483,6 +605,18 @@ FUNCTIONS: dict[str, tuple[int, int | None, tuple[int, ...], str]] = {
     "floor": (1, 1, (), "floor(number): round down"),
     "ceil": (1, 1, (), "ceil(number): round up"),
     "if": (3, 3, (), "if(condition, then, otherwise)"),
+    "characters": (1, 1, (), "characters(text): the list of all its characters, spaces too"),
+    "hide": (2, 3, (), "hide(text, position, mark): the text with the character at position "
+                       "(from 0) shown as mark, '_' if not given"),
+    "shuffle": (1, 2, (), "shuffle(list or text, key): the same items in an order Studio mixes; "
+                          "the same key always gives the same order"),
+    "scramble": (1, 2, (), "scramble(text, key): its letters mixed, never left in their own "
+                           "order when they can be mixed"),
+    "pick": (1, 2, (), "pick(list, key): one item Studio chooses; the same key always "
+                       "chooses the same item"),
+    "fixed": (2, 2, (), "fixed(number, decimals): the number as text with exactly that many "
+                        "decimals, e.g. fixed(3.5, 2) is '3.50'"),
+    "repeat": (2, 2, (), "repeat(text, count): the text written count times"),
 }
 FUNCTIONS["len"] = FUNCTIONS["length"]
 
@@ -511,25 +645,30 @@ _SIMPLE = {
     "abs": lambda x: abs(_want(x, "number", "abs()")),
     "floor": lambda x: math.floor(_want(x, "number", "floor()")),
     "ceil": lambda x: math.ceil(_want(x, "number", "ceil()")),
+    "characters": lambda x: list(_want(x, "text", "characters()")),
 }
 _PLAIN = {
     "contains": _contains, "index_of": _find, "range": _range, "slice": _slice,
     "join": _join, "split": _split, "replace": _replace, "round": _round,
+    "hide": _hide, "shuffle": _shuffle, "scramble": _scramble, "pick": _pick,
+    "fixed": _fixed, "repeat": _repeat,
     "starts_with": lambda t, s: _want(t, "text", "starts_with()").startswith(_want(s, "text", "starts_with()")),
     "ends_with": lambda t, s: _want(t, "text", "ends_with()").endswith(_want(s, "text", "ends_with()")),
 }
 
 
 class _Evaluator:
-    def __init__(self, content: Any) -> None:
+    def __init__(self, content: Any, budget: list[int]) -> None:
         self.content = content
         self.scopes: list[tuple[Any, int]] = []
         self.steps = 0
+        self.budget = budget          # shared by every formula run for one page
 
     def run(self, node: tuple) -> Any:
         self.steps += 1
-        if self.steps > MAX_STEPS:
-            raise RuleError("This rule is too much work to check. Make it simpler.")
+        self.budget[0] -= 1
+        if self.steps > MAX_STEPS or self.budget[0] < 0:
+            raise RuleError("This formula is too much work for Studio. Make it simpler.")
         return _sized(getattr(self, f"do_{node[0]}")(*node[1:]))
 
     def truth(self, node: tuple, what: str) -> bool:
@@ -598,10 +737,15 @@ class _Evaluator:
                         or (isinstance(left, str) and isinstance(right, str))):
                     raise RuleError(f"'{op}' compares two numbers or two texts, "
                                     f"not {_kind(left)} and {_kind(right)}.")
-                ok = {"<": left < right, "<=": left <= right or _equal(left, right),
-                      ">": left > right, ">=": left >= right or _equal(left, right)}[op]
-                if op in {"<", ">"} and _equal(left, right):
-                    ok = False
+                same = _equal(left, right)
+                if op == "<":
+                    ok = left < right and not same
+                elif op == "<=":
+                    ok = left < right or same
+                elif op == ">":
+                    ok = left > right and not same
+                else:
+                    ok = left > right or same
             if not ok:
                 return False
             left = right
@@ -618,9 +762,17 @@ class _Evaluator:
                             + (" Use text() to turn a number into text." if op == "+" else ""))
         if op in {"/", "%"} and b == 0:
             raise RuleError("The rule divides by zero.")
-        if op == "/":
-            return _number(a // b if isinstance(a, int) and isinstance(b, int) and a % b == 0 else a / b)
-        return _number({"+": a + b, "-": a - b, "*": a * b, "%": a % b}[op])
+        if op == "+":
+            return _number(a + b)
+        if op == "-":
+            return _number(a - b)
+        if op == "*":
+            if abs(a) > MAX_NUMBER or abs(b) > MAX_NUMBER:
+                raise RuleError("A number in the rule grew too large.")
+            return _number(a * b)
+        if op == "%":
+            return _number(a % b)
+        return _number(a // b if isinstance(a, int) and isinstance(b, int) and a % b == 0 else a / b)
 
     def each(self, values: Any, node: tuple, name: str) -> list:
         _want(values, "list", f"{name}()")
@@ -681,9 +833,14 @@ class _Evaluator:
         raise RuleError(f"Studio has no function called {name}().")
 
 
-def evaluate(rule: str, content: Any, item: Any = None, index: int | None = None) -> Any:
-    """Work ``rule`` out against ``content`` (and ``item`` for each-item rules)."""
-    evaluator = _Evaluator(content)
+def evaluate(rule: str, content: Any, item: Any = None, index: int | None = None,
+             budget: list[int] | None = None) -> Any:
+    """Work ``rule`` out against ``content`` (and ``item`` for each-item rules).
+
+    Pass one ``budget`` to every run for the same page so that, together,
+    they cannot do more than ``MAX_TOTAL_STEPS`` of work.
+    """
+    evaluator = _Evaluator(content, [MAX_TOTAL_STEPS] if budget is None else budget)
     if index is not None:
         evaluator.scopes.append((item, index))
     return evaluator.run(parse(rule))
@@ -747,6 +904,258 @@ def rule_problems(rule: Any, fields: set[str], *, each: bool = False) -> list[st
     return list(dict.fromkeys(problems))
 
 
+def _reads(rule: str, each: bool) -> tuple[set[str], set[str], bool]:
+    """What ``rule`` reads: top-level fields, fields of the "each" item, and the whole item."""
+    roots: set[str] = set()
+    item_fields: set[str] = set()
+    whole_item = False
+
+    def visit(node: tuple, binding: str | None) -> None:
+        # ``binding`` says what ``item`` means here: the "each" item, a function's item, or nothing.
+        nonlocal whole_item
+        kind = node[0]
+        if kind == "name":
+            if node[1] in {"item", "index"} and binding:
+                whole_item = whole_item or (node[1] == "item" and binding == "each")
+            else:
+                roots.add(node[1])
+            return
+        if binding == "each" and node[1] == ("name", "item"):
+            if kind == "field":
+                item_fields.add(node[2])
+                return
+            if kind == "at" and node[2][0] == "value" and isinstance(node[2][1], str):
+                item_fields.add(node[2][1])
+                return
+        if kind == "call":
+            spec = FUNCTIONS.get(node[1])
+            per_item = spec[2] if spec else ()
+            for at, arg in enumerate(node[2]):
+                visit(arg, "function" if at in per_item else binding)
+            return
+        for part in node[1:]:
+            if isinstance(part, tuple):
+                visit(part, binding)
+            elif isinstance(part, list):
+                for child in part:
+                    if isinstance(child, tuple):
+                        visit(child, binding)
+
+    visit(parse(rule), "each" if each else None)
+    return roots, item_fields, whole_item
+
+
+# =============================================================================================
+# Fields Studio works out itself
+# =============================================================================================
+
+_TARGET = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}\Z")
+_MISSING = object()
+
+
+def _usable(calc: Any) -> bool:
+    if not (isinstance(calc, dict) and calc.get("type") == "calculate"
+            and isinstance(calc.get("field"), str) and _TARGET.fullmatch(calc["field"])
+            and isinstance(calc.get("formula"), str)
+            and (calc.get("each") is None or isinstance(calc.get("each"), str))):
+        return False
+    try:
+        parse(calc["formula"])
+    except RuleError:
+        return False
+    return True
+
+
+def calculations(rules: Any) -> list[dict[str, Any]]:
+    """The fields a block's rules have Studio work out, in the order it works them out."""
+    assertions = rules.get("assertions") if isinstance(rules, dict) else None
+    return [item for item in assertions if _usable(item)] if isinstance(assertions, list) else []
+
+
+def _list_at(content: Any, path: str) -> list:
+    value = content
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            raise RuleError(f"The field '{path}' is missing.")
+        value = value[part]
+    if not isinstance(value, list):
+        raise RuleError(f"'{path}' is not a list.")
+    return value
+
+
+def _where(calc: dict[str, Any], index: int | None = None) -> str:
+    if calc.get("each") is None or index is None:
+        return f"'{calc['field']}'"
+    return f"'{calc['field']}' in item {index + 1} of '{calc['each']}'"
+
+
+def fill(calcs: list[dict[str, Any]], content: dict[str, Any]) -> None:
+    """Write every calculated field into ``content``, in order, replacing what is there."""
+    budget = [MAX_TOTAL_STEPS]
+    for calc in calcs:
+        field, formula, each = calc["field"], calc["formula"], calc.get("each")
+        if each is None:
+            try:
+                content[field] = _stored(evaluate(formula, content, budget=budget))
+            except RuleError as error:
+                raise RuleError(f"Studio could not work out {_where(calc)}: {error}") from None
+            continue
+        try:
+            items = _list_at(content, each)
+        except RuleError as error:
+            raise RuleError(f"Studio could not work out {_where(calc)}: {error}") from None
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise RuleError(f"Studio could not work out {_where(calc, index)}: "
+                                "the item is not a group of fields.")
+            try:
+                item[field] = _stored(evaluate(formula, content, item, index, budget))
+            except RuleError as error:
+                raise RuleError(f"Studio could not work out {_where(calc, index)}: {error}") from None
+
+
+def filled(rules: Any, content: Any) -> Any:
+    """A copy of ``content`` with Studio's values in it, or ``content`` as it is.
+
+    For code that reads a block's examples directly: the saved block keeps
+    them as the block maker wrote them.
+    """
+    calcs = calculations(rules)
+    if not calcs or not isinstance(content, dict):
+        return content
+    copied = _stored(content)
+    try:
+        fill(calcs, copied)
+    except (TypeError, ValueError):
+        return content                # the block's own checks name the problem
+    return copied
+
+
+def _shown(value: Any) -> str:
+    if value is _MISSING:
+        return "nothing"
+    text = json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+def calculation_problems(calcs: list[dict[str, Any]], content: Any) -> list[str]:
+    """How ``content`` differs from what Studio works out; empty when it holds Studio's values.
+
+    Studio fills the fields before every check, so this only speaks up when
+    a formula cannot be worked out, or when content skipped the filling.
+    """
+    if not calcs or not isinstance(content, dict):
+        return []
+    expected = _stored(content)
+    try:
+        fill(calcs, expected)
+    except RuleError as error:
+        return [str(error)]
+    problems = []
+    for calc in calcs:
+        field, each = calc["field"], calc.get("each")
+        if each is None:
+            pairs = [(content.get(field, _MISSING), expected[field], None)]
+        else:
+            pairs = [(given.get(field, _MISSING) if isinstance(given, dict) else _MISSING,
+                      wanted[field], index)
+                     for index, (given, wanted) in enumerate(zip(_list_at(content, each),
+                                                                 _list_at(expected, each)))]
+        for given, wanted, index in pairs:
+            if given is _MISSING or _canonical(given) != _canonical(wanted):
+                problems.append(f"{_where(calc, index)} is worked out by Studio and should be "
+                                f"{_shown(wanted)}, not {_shown(given)}.")
+                break
+    return problems
+
+
+def _validate_calculations(assertions: list, schema: Any, problems: Any) -> None:
+    from . import block_packages as packages
+
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    fields = set(properties) if isinstance(properties, dict) else set()
+    order: list[tuple[int, str | None, str, str]] = []
+    seen: set[tuple[str | None, str]] = set()
+    for index, calc in enumerate(assertions):
+        if not isinstance(calc, dict) or calc.get("type") != "calculate":
+            continue
+        path = f"$.rules.assertions[{index}]"
+        packages._exact_fields(calc, {"type", "field", "formula", "each"}, path, problems,
+                               required={"type", "field", "formula"})
+        field, each, formula = calc.get("field"), calc.get("each"), calc.get("formula")
+        if each is not None and not isinstance(each, str):
+            problems.add("rules.calculate_each", f"{path}.each",
+                         "\"each\" must name a list field of the content, such as \"problems\".")
+            continue
+        if not isinstance(field, str) or not _TARGET.fullmatch(field):
+            problems.add("rules.calculate_field", f"{path}.field",
+                         "\"field\" must name one content field, such as \"total\".")
+            continue
+        if each is None:
+            if field not in fields:
+                problems.add("rules.calculate_field", f"{path}.field",
+                             f"There is no field called '{field}' in content_schema. Studio fills "
+                             "it in, but content_schema must still describe it.")
+        else:
+            listed = packages._field_schema(schema, each)
+            items = listed.get("items") if isinstance(listed, dict) else None
+            if packages._schema_type(listed) != "array":
+                problems.add("rules.calculate_each", f"{path}.each",
+                             "\"each\" must name a list field of the content, such as \"problems\".")
+            elif (packages._schema_type(items) != "object"
+                    or field not in (items.get("properties") or {})):
+                problems.add("rules.calculate_field", f"{path}.field",
+                             f"Each item of '{each}' must be a group of fields that includes "
+                             f"'{field}' in content_schema.")
+        if (each, field) in seen:
+            problems.add("rules.calculate_twice", f"{path}.field",
+                         f"{_where({'field': field})} is worked out twice. Keep one calculation for it.")
+        seen.add((each, field))
+        found = rule_problems(formula, fields, each=each is not None)
+        for problem in found:
+            problems.add("rules.calculate_formula", f"{path}.formula", problem)
+        if not found:
+            order.append((index, each, field, formula))
+
+    # A formula may only use what is already worked out, so filling twice
+    # gives the same page and the writer's own values never leak through.
+    for position, (index, each, field, formula) in enumerate(order):
+        path = f"$.rules.assertions[{index}].formula"
+        roots, item_fields, whole_item = _reads(formula, each is not None)
+        found = []
+        own = each.split(".")[0] if each else None
+        if own and own in roots:
+            found.append(f"A calculation for each item of '{each}' cannot use '{own}' itself. "
+                         "Use item.")
+        if whole_item:
+            found.append(f"A calculation for each item of '{each}' must name the parts of the "
+                         "item it uses, such as item.word, not the whole item.")
+        for later_index, later_each, later_field, _ in order[position:]:
+            itself = later_index == index
+            if later_each is None and later_field in roots:
+                found.append(f"The formula for '{field}' cannot use '{field}': it is the field "
+                              "being worked out." if itself else
+                              f"The formula for '{field}' uses '{later_field}', which Studio works "
+                              f"out further down. Move the calculation of '{later_field}' above "
+                              "this one.")
+            if later_each is not None and not itself and later_each.split(".")[0] in roots:
+                found.append(f"The formula for '{field}' uses '{later_each.split('.')[0]}', whose "
+                             f"items get '{later_field}' from a calculation further down. Move that "
+                             "calculation above this one.")
+            if later_each is not None and later_each == each and later_field in item_fields:
+                found.append(f"The formula for '{field}' cannot use item.{field}: it is the field "
+                             "being worked out." if itself else
+                             f"The formula for '{field}' uses item.{later_field}, which Studio "
+                             f"works out further down. Move the calculation of '{later_field}' "
+                             "above this one.")
+        for problem in dict.fromkeys(found):
+            problems.add("rules.calculate_order", path, problem)
+
+
+# =============================================================================================
+# Rules Studio checks
+# =============================================================================================
+
 def _describe(item: Any) -> str:
     if isinstance(item, (str, int, float)) and not isinstance(item, bool):
         text = _text_of(item)
@@ -768,19 +1177,20 @@ def failures(check: dict[str, Any], content: Any) -> list[str]:
     except RuleError:
         return []                     # the package check already reports it
     each = check.get("each")
+    budget = [MAX_TOTAL_STEPS]
     try:
         if each is None:
-            result = evaluate(rule, content)
+            result = evaluate(rule, content, budget=budget)
             if not isinstance(result, bool):
                 raise RuleError(f"The rule gives {_kind(result)}, not true or false.")
             return [] if result else [message]
-        items = evaluate(each, content) if isinstance(each, str) else None
+        items = evaluate(each, content, budget=budget) if isinstance(each, str) else None
         if not isinstance(items, list):
             raise RuleError(f"'{each}' is not a list.")
         broken, unsure = [], []
         for index, item in enumerate(items):
             try:
-                result = evaluate(rule, content, item, index)
+                result = evaluate(rule, content, item, index, budget)
                 if not isinstance(result, bool):
                     raise RuleError(f"The rule gives {_kind(result)}, not true or false.")
             except RuleError as error:
@@ -799,10 +1209,6 @@ def failures(check: dict[str, Any], content: Any) -> list[str]:
     except RuleError as error:
         return [f"{message} Studio could not check this rule: {error}"]
 
-
-# =============================================================================================
-# Hooking into the package checks
-# =============================================================================================
 
 def _validate_check(check: dict[str, Any], path: str, schema: dict[str, Any], problems: Any) -> None:
     from . import block_packages as packages
@@ -824,20 +1230,40 @@ def _validate_check(check: dict[str, Any], path: str, schema: dict[str, Any], pr
         problems.add("rules.check_rule", f"{path}.rule", problem)
 
 
-def _uses_checks(rules: Any) -> bool:
+def _checks(rules: Any) -> list[tuple[int, dict[str, Any]]]:
     assertions = rules.get("assertions") if isinstance(rules, dict) else None
-    return isinstance(assertions, list) and any(
-        isinstance(item, dict) and item.get("type") == "check" for item in assertions)
+    if not isinstance(assertions, list):
+        return []
+    return [(index, item) for index, item in enumerate(assertions)
+            if isinstance(item, dict) and item.get("type") == "check"]
 
 
-_TYPES_MESSAGE = "Assertion type must be nonblank, distinct, member, equals, or check."
+# =============================================================================================
+# Hooking into the package checks
+# =============================================================================================
+
+_TYPES = {"check", "calculate"}
+_TYPES_MESSAGE = "Assertion type must be nonblank, distinct, member, equals, check, or calculate."
+
+# package fingerprint -> its calculations, for the block registries that only know the fingerprint
+_CALCULATED: dict[str, list[dict[str, Any]]] = {}
+
+
+def _package_calculations(package: Any) -> list[dict[str, Any]]:
+    found = _CALCULATED.get(package.fingerprint)
+    if found is None:
+        found = _CALCULATED[package.fingerprint] = calculations(package.manifest().get("rules"))
+    return found
 
 
 def install() -> None:
-    """Teach block packages the ``check`` rule (once per process)."""
-    from dataclasses import replace
+    """Teach block packages the ``check`` and ``calculate`` rules (once per process).
 
+    Only module names that Studio's fixed block code looks up when it runs are
+    replaced.  The callbacks a book is pinned to stay in ``block_packages``.
+    """
     from . import block_packages as packages
+    from . import extension_blocks
 
     if getattr(packages, "_studio_checks", False):
         return
@@ -850,9 +1276,9 @@ def install() -> None:
         assertions = value.get("assertions") if isinstance(value, dict) else None
         if not isinstance(assertions, list) or len(assertions) > 50:
             return
-        checks = [index for index, item in enumerate(assertions)
-                  if isinstance(item, dict) and item.get("type") == "check"]
-        mine = {f"$.rules.assertions[{index}].type" for index in checks}
+        mine = {f"$.rules.assertions[{index}].type" for index, item in enumerate(assertions)
+                if isinstance(item, dict) and isinstance(item.get("type"), str)
+                and item["type"] in _TYPES}
         kept = []
         for problem in problems.items[before:]:
             if problem.code == "rules.assertion_type":
@@ -861,53 +1287,141 @@ def install() -> None:
                 problem = packages.PackageDiagnostic(problem.code, problem.path, _TYPES_MESSAGE, problem.hint)
             kept.append(problem)
         problems.items[before:] = kept
-        for index in checks:
-            _validate_check(assertions[index], f"$.rules.assertions[{index}]", schema, problems)
+        for index, item in _checks(value):
+            _validate_check(item, f"$.rules.assertions[{index}]", schema, problems)
+        _validate_calculations(assertions, schema, problems)
 
     packages._validate_rules = validate_rules
+
+    # The block's own examples are checked with Studio's values in them.  The
+    # saved block keeps its examples as written: its fingerprint must never
+    # depend on this file, or a change here would lock the books that use it.
+    original_fixtures = packages._validate_fixtures
+
+    def validate_fixtures(value, schema, rules, problems):
+        calcs = calculations(rules)
+        if not calcs or not isinstance(value, dict):
+            return original_fixtures(value, schema, rules, problems)
+        scratch = packages._Problems()
+        _validate_calculations(rules["assertions"], schema, scratch)
+        checked, reported = dict(value), {}
+        for name in ("minimum", "normal", "maximum") if not scratch.items else ():
+            if isinstance(value.get(name), dict):
+                checked[name] = _stored(value[name])
+                try:
+                    fill(calcs, checked[name])
+                except RuleError as error:
+                    reported[f"$.fixtures.{name}"] = str(error)
+                    problems.add("fixture.calculate", f"$.fixtures.{name}", str(error))
+        before = len(problems.items)
+        original_fixtures(checked, schema, rules, problems)
+        problems.items[before:] = [problem for problem in problems.items[before:]
+                                   if reported.get(problem.path) != problem.message]
+
+    packages._validate_fixtures = validate_fixtures
+
+    # Classic and dot-grid checks look at the examples as printed.
+    original_classic = packages._classic_problems
+
+    def classic_problems(package, content, base_path):
+        return original_classic(package, filled(package.get("rules") if isinstance(package, dict)
+                                                else None, content), base_path)
+
+    packages._classic_problems = classic_problems
 
     original_semantic = packages._semantic_problems
 
     def semantic_problems(rules, content, base_path):
         found = original_semantic(rules, content, base_path)
-        if not _uses_checks(rules):
+        calcs, checks = calculations(rules), _checks(rules)
+        if not calcs and not checks:
             return found
-        for index, item in enumerate(rules["assertions"]):
-            if isinstance(item, dict) and item.get("type") == "check":
-                found += [packages.PackageDiagnostic("content.check", f"{base_path}.rules[{index}]", message)
-                          for message in failures(item, content)]
+        found += [packages.PackageDiagnostic("content.calculate", base_path, message)
+                  for message in calculation_problems(calcs, content)]
+        for index, item in checks:
+            found += [packages.PackageDiagnostic("content.check", f"{base_path}.rules[{index}]", message)
+                      for message in failures(item, content)]
+        # A page's checker shows only the first problem, so a page that breaks
+        # several rules gets them all in one message, and one rewrite fixes them.
+        if base_path == "$" and len(found) > 1:
+            messages = list(dict.fromkeys(item.message for item in found))
+            found = [packages.PackageDiagnostic(found[0].code, base_path, "\n".join(messages[:8]))]
         return found
 
     packages._semantic_problems = semantic_problems
 
-    # A batch that breaks several rules shows every broken rule at once, so
-    # one rewrite fixes them all.  Blocks without checks keep their message.
+    original_content = packages.WorkbookBlockPackage.validate_content
+
+    def validate_content(self, payload):
+        calcs = _package_calculations(self)
+        if calcs:
+            content = packages._plain_json(payload)
+            try:
+                fill(calcs, content)
+            except RuleError:
+                pass                  # the content check names it, after the schema check
+            payload = content
+        return original_content(self, payload)
+
+    packages.WorkbookBlockPackage.validate_content = validate_content
+
     original_definition = packages.WorkbookBlockPackage.to_block_definition
 
     def to_block_definition(self, *args, **kwargs):
-        definition = original_definition(self, *args, **kwargs)
-        package = self.manifest()
-        if not _uses_checks(package.get("rules")):
-            return definition
-
-        def semantic_validator(data):
-            diagnostics = (packages._semantic_problems(package["rules"], data, "$")
-                           + packages._classic_problems(package, data, "$"))
-            if diagnostics:
-                raise ValueError("\n".join(dict.fromkeys(item.message for item in diagnostics[:8])))
-
-        # The writer is told every rule up front, in the block's own words.
-        messages = [item["message"] for item in package["rules"]["assertions"]
-                    if isinstance(item, dict) and item.get("type") == "check"]
-        contract = (definition.prompt_contract + "\nStudio refuses content that breaks any of these rules:\n"
-                    + "\n".join(f"- {message}" for message in dict.fromkeys(messages)))
-        return replace(definition, semantic_validator=semantic_validator, prompt_contract=contract)
+        _package_calculations(self)   # so the book's block registry can fill the fields
+        return original_definition(self, *args, **kwargs)
 
     packages.WorkbookBlockPackage.to_block_definition = to_block_definition
+
+    # Every page reaches a book through its block registry: pasted, generated,
+    # edited or carried to a new version.  Studio writes its values into the
+    # page it is given, so the batch it saves holds them, and they are worked
+    # out again before every render and answer key.
+    original_registry = extension_blocks.BlockRegistry.validate
+
+    def registry_validate(self, block_id, payload):
+        item = self._by_id.get(block_id) if isinstance(block_id, str) else None
+        calcs = _CALCULATED.get(getattr(item, "configuration_digest", "") or "")
+        if calcs:
+            content = payload if isinstance(payload, dict) else extension_blocks._json_object(payload)
+            try:
+                fill(calcs, content)
+            except (TypeError, ValueError):
+                pass                  # the block's own checks name it: bad JSON, schema, then content
+            payload = content
+        return original_registry(self, block_id, payload)
+
+    extension_blocks.BlockRegistry.validate = registry_validate
     packages._studio_checks = True
 
 
+def writer_notes(runtime: Any) -> str:
+    """The rules and calculated fields of a format's blocks, for the writing prompt."""
+    rules, fields = [], []
+    for block_id, package in sorted(getattr(runtime, "packages", {}).items()):
+        try:
+            block_rules = package.manifest().get("rules")
+        except (AttributeError, TypeError, ValueError):
+            continue
+        rules += [f"- {block_id}: {message}" for message in
+                  dict.fromkeys(item["message"] for _, item in _checks(block_rules)
+                                if isinstance(item.get("message"), str))]
+        calcs = calculations(block_rules)
+        if calcs:
+            fields.append(f"- {block_id}: " + ", ".join(
+                calc["field"] if calc.get("each") is None
+                else f"{calc['field']} in every item of {calc['each']}" for calc in calcs))
+    parts = []
+    if rules:
+        parts.append("Studio checks every page against these rules and refuses a page that "
+                     "breaks one:\n" + "\n".join(rules))
+    if fields:
+        parts.append("Studio works out these fields itself and replaces whatever is written in "
+                     "them, so you may leave them out:\n" + "\n".join(fields))
+    return "\n".join(parts)
+
+
 def language_help() -> str:
-    """The rule language, for the prompt that asks an AI to make a block."""
+    """The formula language, for the prompt that asks an AI to make a block."""
     names = sorted(name for name in FUNCTIONS if name != "len")
     return "\n".join(f"  - {FUNCTIONS[name][3]}" for name in names)

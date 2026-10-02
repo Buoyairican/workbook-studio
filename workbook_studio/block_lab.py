@@ -330,7 +330,7 @@ def build_block_ai_prompt(
     measurements = capabilities["measurements"]
     primitives = ", ".join(capabilities["layout_primitives"])
     answer_types = ", ".join(capabilities["rules"]["answers"])
-    assertions = ", ".join(capabilities["rules"]["assertions"])
+    assertions = ", ".join([*capabilities["rules"]["assertions"], "check", "calculate"])
 
     lines = [
         "Create one safe Workbook Block Package for Workbook Studio.",
@@ -530,7 +530,7 @@ def build_block_ai_prompt(
         "- A string enum may select an icon or picture. References, patterns, formats, unions, conditional "
         "schemas, defaults, and executable expressions are forbidden.",
         "- content_prompt must tell the later book-writing model exactly how to produce valid, "
-        "answerable content for this schema.",
+        "answerable content for this schema. It must not ask for fields Studio calculates.",
         "",
         "RULES AND ANSWERS",
         f"- Answer types: {answer_types}.",
@@ -554,7 +554,28 @@ def build_block_ai_prompt(
         "\"length(item) == 3 and cv_pattern(item) == 'CVC'\", \"message\": \"Every word must be a "
         "3-letter consonant-vowel-consonant word.\"}; {\"type\": \"check\", \"rule\": \"count(items, "
         "item.group == 'both') >= 1\", \"message\": \"At least one item must belong to both groups.\"}.",
-        "- Check formulas are the only expressions allowed, and only inside rules.assertions.",
+        "- calculate: {type, field, formula, each?}. Studio works the field out itself from the "
+        "formula and writes it into every page, replacing whatever the writer put there, so it can "
+        "never be wrong. Use it for every value that follows from other fields: totals, counts, "
+        "answers, answer_index, the letter to hide, a mixed-up order. The field must still be in "
+        "content_schema (listed in required). Fixtures may leave it out: Studio works it out "
+        "before every test. With \"each\": \"<list field>\" the field is set on every item of "
+        "that list; the items must be objects that declare the field.",
+        "- Calculations run in the order listed, before every check. A formula may use fields "
+        "calculated above it, never its own field or one calculated below it.",
+        "- Prefer a calculated answer to one the writer types: point rules.answer at a calculated "
+        "field.",
+        "- Examples: {\"type\": \"calculate\", \"field\": \"total\", \"formula\": \"sum(numbers)\"}; "
+        "{\"type\": \"calculate\", \"each\": \"problems\", \"field\": \"answer\", \"formula\": "
+        "\"item.a + item.b\"}; the writer gives correct and wrong, then {\"type\": \"calculate\", "
+        "\"field\": \"choices\", \"formula\": \"shuffle(wrong + [correct])\"} and {\"type\": "
+        "\"calculate\", \"field\": \"answer_index\", \"formula\": \"index_of(choices, correct)\"}; "
+        "{\"type\": \"calculate\", \"field\": \"gap\", \"formula\": \"pick(range(0, length(word) "
+        "- 1), word)\"}, then {\"type\": \"calculate\", \"field\": \"shown\", \"formula\": "
+        "\"hide(word, gap)\"} and {\"type\": \"calculate\", \"field\": \"missing\", \"formula\": "
+        "\"word[gap]\"}.",
+        "- Check and calculate formulas are the only expressions allowed, and only inside "
+        "rules.assertions.",
         "- The answer must be derivable from the content. indexed_choice must point inside the actual "
         "choices array. Do not reveal the answer in visible question text.",
         "",

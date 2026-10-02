@@ -159,6 +159,18 @@ class _Book:
         return ({"choices": rule["choices"], "index": rule["index"]}
                 if rule.get("type") == "choice" else None)
 
+    def calculated(self, block_id: str | None) -> list[str]:
+        """The fields Studio works out itself for this activity: "total", or "problems.answer"."""
+        from .block_checks import calculations
+
+        package = getattr(self.runtime, "packages", {}).get(block_id)
+        try:
+            rules = package.manifest().get("rules") if package else None
+        except (AttributeError, TypeError, ValueError):
+            return []
+        return [calc["field"] if calc.get("each") is None else f"{calc['each']}.{calc['field']}"
+                for calc in calculations(rules)]
+
     def kind(self, block_id: str | None) -> str | None:
         profile = self.profile(block_id)
         return (profile.arrangement or {}).get("type") if profile else None
@@ -286,6 +298,19 @@ def overview(service, project, query: str = "") -> dict:
 
 # --- opening a batch --------------------------------------------------------------------------------
 
+def _calculated_note(names: list[str]) -> str:
+    """'Studio works out the answer of every item in problems and the total itself, ...'"""
+    parts = []
+    for name in names:
+        listed, _, field = name.rpartition(".")
+        field = field.replace("_", " ")
+        parts.append(f"the {field} of every item in {listed.replace('_', ' ')}" if listed
+                     else f"the {field}")
+    joined = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+    return (f"Studio works out {joined} itself, so {'it is' if len(parts) == 1 else 'they are'} "
+            "not shown here.")
+
+
 def open_batch(service, project, number: int) -> dict:
     """One saved batch as a person edits it, with what each page and activity is."""
     book = _Book(service, project)
@@ -301,10 +326,13 @@ def open_batch(service, project, number: int) -> dict:
             is_locked = (page, item.get("slot")) in locked
             if block_id not in schemas:
                 schemas[block_id] = book.schema(block_id)
+            calculated = book.calculated(block_id)
+            note = _LOCKED_NOTE if is_locked else _NOTES.get(kind, "")
+            if calculated and not is_locked:
+                note = " ".join(part for part in (note, _calculated_note(calculated)) if part)
             slots.append({"slot": item.get("slot"), "block": block_id,
-                          "label": book.label(block_id), "locked": is_locked,
-                          "note": _LOCKED_NOTE if is_locked else _NOTES.get(kind, ""),
-                          "studio_fields": ["key"] if kind == "code" else [],
+                          "label": book.label(block_id), "locked": is_locked, "note": note,
+                          "studio_fields": (["key"] if kind == "code" else []) + calculated,
                           "choice": book.choice_fields(block_id)})
         pages.append({"page": page, "printed": book.printed(page),
                       "title": book.titles.get(page, ""), "slots": slots})

@@ -684,11 +684,13 @@ def uses_dot_grid(layout: Any) -> bool:
 
 def package_preview(package: dict, *, dots: bool = True) -> list[dict]:
     """Each example of an AI block's dot grids drawn on the dots, with its problems."""
+    from .block_checks import filled
     from .block_packages import _lookup
 
     examples = []
     for name in ("normal", "maximum"):
-        content = (package.get("fixtures") or {}).get(name)
+        # with the fields Studio works out itself, as the example prints
+        content = filled(package.get("rules"), (package.get("fixtures") or {}).get(name))
         if not isinstance(content, dict):
             continue
         for node in dot_grid_nodes(package.get("layout")):

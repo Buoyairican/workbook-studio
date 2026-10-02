@@ -133,14 +133,16 @@ function choiceSelect(index, original, choices, path, choicesPath) {
 
 function editFields(value, original, schema, path, label, hidden=[], choice=null) {
   if (Array.isArray(value)) {
-    const items = value.map((item, index) => editFields(item, original?.[index], schema?.items, [...path, index], `${index + 1}`)).join('');
+    const items = value.map((item, index) => editFields(item, original?.[index], schema?.items, [...path, index], `${index + 1}`, hidden)).join('');
     return `<div class="edit-list"><span class="edit-label">${safe(label)}</span><div class="edit-list-items">${items}</div></div>`;
   }
   if (value && typeof value === 'object') {
+    // Studio's own fields are hidden; "problems.answer" hides answer in every item of problems.
+    const inside = (key) => hidden.filter((name) => name.startsWith(`${key}.`)).map((name) => name.slice(key.length + 1));
     const inner = Object.keys(value).filter((key) => !hidden.includes(key))
       .map((key) => choice && key === choice.index && Array.isArray(value[choice.choices]) && Number.isInteger(value[key])
         ? choiceSelect(value[key], original?.[key], value[choice.choices], [...path, key], [...path, choice.choices])
-        : editFields(value[key], original?.[key], schema?.properties?.[key], [...path, key], humanKey(key))).join('');
+        : editFields(value[key], original?.[key], schema?.properties?.[key], [...path, key], humanKey(key), inside(key))).join('');
     return label ? `<div class="edit-group"><span class="edit-label">${safe(label)}</span><div class="edit-group-fields">${inner}</div></div>` : inner;
   }
   if (value === null || value === undefined) return '';
