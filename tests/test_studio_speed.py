@@ -136,3 +136,68 @@ def test_pdf_margin_checks_run_one_at_a_time(monkeypatch):
     for thread in threads:
         thread.join()
     assert overlaps == [1, 1, 1, 1]       # pdfium crashes Studio when two run together
+
+
+def _saved_check_book(tmp_path, monkeypatch):
+    from fill4_book import install, new_book
+
+    service, category = install(tmp_path, monkeypatch)
+    book = new_book(service, category)
+    return book.project_id
+
+
+def _fresh(root):
+    from workbook_studio.service import WorkbookService
+
+    service = WorkbookService(root)
+    checked = []
+    real = service._snapshot
+    service._snapshot = lambda path: checked.append(path.name) or real(path)
+    return service, checked
+
+
+def test_a_book_check_is_saved_and_reused_after_restarting(tmp_path, monkeypatch):
+    import shutil
+    from workbook_studio import snapshot_disk
+
+    book = _saved_check_book(tmp_path, monkeypatch)
+    shutil.rmtree(tmp_path / snapshot_disk.FOLDER, ignore_errors=True)
+    first, checked = _fresh(tmp_path)
+    before = first.snapshot(book)
+    assert checked == [book]
+    second, checked = _fresh(tmp_path)
+    assert second.snapshot(book) == before and checked == []     # nothing re-checked
+
+    (tmp_path / book / "notes.txt").write_text("changed", encoding="utf-8")
+    third, checked = _fresh(tmp_path)
+    third.snapshot(book)
+    assert checked == [book]                                     # a changed book is checked
+
+
+def test_a_changed_library_or_program_means_checking_again(tmp_path, monkeypatch):
+    from workbook_studio import snapshot_disk
+
+    book = _saved_check_book(tmp_path, monkeypatch)
+    _fresh(tmp_path)[0].snapshot(book)
+    (tmp_path / ".studio-library-v2" / "extra.txt").write_text("new", encoding="utf-8")
+    service, checked = _fresh(tmp_path)
+    service.snapshot(book)
+    assert checked == [book]
+
+    monkeypatch.setattr(snapshot_disk, "program_identity", lambda: "a newer Studio")
+    service, checked = _fresh(tmp_path)
+    service.snapshot(book)
+    assert checked == [book]
+
+
+def test_a_damaged_saved_check_file_only_costs_time(tmp_path, monkeypatch):
+    from workbook_studio import snapshot_disk
+
+    book = _saved_check_book(tmp_path, monkeypatch)
+    expected = _fresh(tmp_path)[0].snapshot(book)
+    saved = tmp_path / snapshot_disk.FOLDER / snapshot_disk.NAME
+    for damage in (b"", b"\xff garbage", b'{"version": 1, "books": []}',
+                   b'{"version": 1, "books": {"%s": {"key": 1, "snapshot": null}}}' % book.encode()):
+        saved.write_bytes(damage)
+        service, checked = _fresh(tmp_path)
+        assert service.snapshot(book) == expected and checked == [book]

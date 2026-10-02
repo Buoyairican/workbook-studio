@@ -96,17 +96,44 @@ class WorkbookService:
         self._snapshots: dict[str, tuple] = {}
         self._snapshot_lock = threading.Lock()
         self._book_locks: dict[str, threading.Lock] = {}
+        # Book checks saved on disk, for the real Library only (snapshot_disk);
+        # (registry, Library identity when it was loaded).
+        self._saved_checks = None
+        self._registry_library: tuple | None = None
         if registry is None:
             from .guided_manager import GuidedManager
+            from .snapshot_disk import SavedChecks
 
             self.guided_manager = GuidedManager(self.projects_root, base_registry)
-            self.registry = self.guided_manager.registry()
+            self._saved_checks = SavedChecks(self.projects_root)
+            self._load_registry()
         else:
             self.registry = base_registry
 
+    def _load_registry(self) -> None:
+        from .snapshot_disk import library_identity
+
+        before = library_identity(self.projects_root)
+        registry = self.guided_manager.registry()
+        after = library_identity(self.projects_root)
+        self.registry = registry
+        self._registry_library = (registry, before if before == after else None)
+
     def reload_guided_registry(self) -> None:
         if self.guided_manager is not None:
-            self.registry = self.guided_manager.registry()
+            self._load_registry()
+
+    def _saved_check_key(self, registry) -> str | None:
+        """What a saved book check must have been made with to be reused now."""
+        stamp = self._registry_library
+        if self._saved_checks is None or stamp is None or stamp[0] is not registry or not stamp[1]:
+            return None
+        from .snapshot_disk import library_identity
+
+        if library_identity(self.projects_root) != stamp[1]:
+            return None                  # the Library changed since it was loaded
+        program = self._saved_checks.program()
+        return f"{program}:{stamp[1]}" if program else None
 
     def public_definitions(self) -> dict:
         if self.guided_manager is None:
@@ -860,7 +887,12 @@ class WorkbookService:
                 cached = self._snapshots.get(path.name)
             if cached and cached[0] is registry and cached[1] == signature:
                 return cached[2]
-            result = self._snapshot(path)
+            key = self._saved_check_key(registry)
+            result = self._saved_checks.get(path.name, signature, key) if key else None
+            if result is None:
+                result = self._snapshot(path)
+                if key and key == self._saved_check_key(registry):
+                    self._saved_checks.put(path.name, signature, key, result)
             with self._snapshot_lock:
                 self._snapshots[path.name] = (registry, signature, result)
             return result
@@ -869,6 +901,8 @@ class WorkbookService:
         """Drop a book's remembered check whenever Studio changes that book."""
         with self._snapshot_lock:
             self._snapshots.pop(Path(project).name, None)
+        if self._saved_checks is not None:
+            self._saved_checks.forget(Path(project).name)
 
     def warm_up(self) -> None:
         """Check every book and Book Format once in the background, so first clicks are instant."""
