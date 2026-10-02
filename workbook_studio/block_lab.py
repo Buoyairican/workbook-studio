@@ -330,7 +330,7 @@ def build_block_ai_prompt(
     measurements = capabilities["measurements"]
     primitives = ", ".join(capabilities["layout_primitives"])
     answer_types = ", ".join(capabilities["rules"]["answers"])
-    assertions = ", ".join([*capabilities["rules"]["assertions"], "check", "calculate"])
+    assertions = ", ".join([*capabilities["rules"]["assertions"], "check", "calculate", "review"])
 
     lines = [
         "Create one safe Workbook Block Package for Workbook Studio.",
@@ -539,21 +539,31 @@ def build_block_ai_prompt(
         f"- Assertion types: {assertions}.",
         "- nonblank: {type, field}; distinct: {type, field, case_insensitive}; "
         "member: {type, value_field, array_field}; equals: {type, left_field, right_field}.",
-        "- check: {type, rule, message, each?}. Studio itself checks every page against it, so the "
-        "book-writing model cannot get it wrong. rule is a small formula over the content fields that "
-        "gives true or false; message is one plain sentence telling the writer what to fix. With "
-        "\"each\": \"<list field>\" the rule is checked once per item, as item (and index, from 0).",
+        "- check: {type, rule, message, broken, each?}. Studio itself checks every page against it, "
+        "so the book-writing model cannot get it wrong. rule is a small formula over the content "
+        "fields that gives true or false; message is one plain sentence telling the writer what to "
+        "fix. With \"each\": \"<list field>\" the rule is checked once per item, as item (and "
+        "index, from 0). broken proves the rule works: the fields to change in fixtures.normal so "
+        "that the page breaks this rule but is still valid for content_schema. Studio refuses a "
+        "block whose rule does not catch its own broken example.",
         "- Add a check for every rule a page must keep that can be counted, compared or spelled out: "
-        "totals, how many items, letters and lengths, no repeats, the answer being among the choices. "
-        "Rules that need judgement (fun, age-appropriate, matching a picture) belong in content_prompt.",
+        "totals, how many items, letters and lengths, no repeats, real words, rhymes, sounds, the "
+        "answer being among the choices.",
+        "- review: {type, message}. A rule Studio cannot check because it needs judgement (fun, "
+        "kind, suits the age, the picture shows what the words say). Studio lists it for the person "
+        "to look at and tells the book-writing model to take extra care. Say it in content_prompt too.",
         "- Formula syntax: field names, item.field, list[0], numbers, \"text\", true, false, "
         "+ - * / %, == != < <= > >=, in, not in, and, or, not, brackets. Functions:",
         block_checks.language_help(),
-        "- Examples: {\"type\": \"check\", \"rule\": \"sum(numbers) == total\", \"message\": \"The numbers "
-        "must add up to the total.\"}; {\"type\": \"check\", \"each\": \"words\", \"rule\": "
-        "\"length(item) == 3 and cv_pattern(item) == 'CVC'\", \"message\": \"Every word must be a "
-        "3-letter consonant-vowel-consonant word.\"}; {\"type\": \"check\", \"rule\": \"count(items, "
-        "item.group == 'both') >= 1\", \"message\": \"At least one item must belong to both groups.\"}.",
+        "- Examples: {\"type\": \"check\", \"rule\": \"sum(numbers) == total\", \"message\": \"The "
+        "numbers must add up to the total.\", \"broken\": {\"total\": 99}}; {\"type\": \"check\", "
+        "\"each\": \"words\", \"rule\": \"length(item) == 3 and cv_pattern(item) == 'CVC'\", "
+        "\"message\": \"Every word must be a 3-letter consonant-vowel-consonant word.\", \"broken\": "
+        "{\"words\": [\"frog\", \"cat\", \"dog\"]}}; {\"type\": \"check\", \"rule\": \"count(items, "
+        "item.group == 'both') >= 1\", \"message\": \"At least one item must belong to both groups.\", "
+        "\"broken\": {\"items\": [{\"name\": \"Frog\", \"group\": \"left\"}, {\"name\": \"Cat\", "
+        "\"group\": \"right\"}]}}; {\"type\": \"review\", \"message\": \"Each story is gentle and "
+        "fun for a 6-year-old.\"}.",
         "- calculate: {type, field, formula, each?}. Studio works the field out itself from the "
         "formula and writes it into every page, replacing whatever the writer put there, so it can "
         "never be wrong. Use it for every value that follows from other fields: totals, counts, "
@@ -577,12 +587,12 @@ def build_block_ai_prompt(
         "- Studio knows English words: is_word, word_level, syllables, rhymes, sounds, "
         "vowel_sounds and names_picture check what spelling alone cannot. Examples: {\"type\": "
         "\"check\", \"each\": \"words\", \"rule\": \"is_word(item) and word_level(item) <= 20\", "
-        "\"message\": \"Use only real, everyday words.\"}; {\"type\": \"check\", \"each\": "
+        "\"message\": \"Use only real, everyday words.\", \"broken\": {\"words\": [\"zab\", \"cat\", \"dog\"]}}; {\"type\": \"check\", \"each\": "
         "\"pairs\", \"rule\": \"rhymes(item.left, item.right)\", \"message\": \"Each pair must "
-        "rhyme.\"}; {\"type\": \"check\", \"each\": \"words\", \"rule\": \"'short a' in "
-        "vowel_sounds(item)\", \"message\": \"Every word needs the short a sound.\"}; {\"type\": "
+        "rhyme.\", \"broken\": {\"pairs\": [{\"left\": \"cat\", \"right\": \"dog\"}]}}; {\"type\": \"check\", \"each\": \"words\", \"rule\": \"'short a' in "
+        "vowel_sounds(item)\", \"message\": \"Every word needs the short a sound.\", \"broken\": {\"words\": [\"cat\", \"pig\"]}}; {\"type\": "
         "\"check\", \"each\": \"items\", \"rule\": \"names_picture(item.word, item.picture)\", "
-        "\"message\": \"Each word must name its picture.\"}. Made-up practice words are not real "
+        "\"message\": \"Each word must name its picture.\", \"broken\": {\"items\": [{\"word\": \"dog\", \"picture\": \"red-apple\"}]}}. Made-up practice words are not real "
         "words: do not require is_word for them.",
         "- Check and calculate formulas are the only expressions allowed, and only inside "
         "rules.assertions.",

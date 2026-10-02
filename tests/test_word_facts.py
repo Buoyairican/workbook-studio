@@ -85,7 +85,7 @@ def test_a_block_whose_answer_must_name_its_picture():
     package = feeling_package()
     package["rules"]["assertions"].append(
         {"type": "check", "rule": "names_picture(choices[answer_index], face_icon)",
-         "message": "The right answer must name the face."})
+         "message": "The right answer must name the face.", "broken": {"answer_index": 0}})
     package["fixtures"]["maximum"]["choices"][3] = "Happy"
     saved = validate_block_package(package, **inventory())
     page = {**package["fixtures"]["normal"], "answer_index": 0}          # "Happy" for a sad face

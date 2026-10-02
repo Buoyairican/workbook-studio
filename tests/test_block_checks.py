@@ -113,9 +113,10 @@ def test_each_rules_name_the_broken_items():
 
 CHECKS = [
     {"type": "check", "rule": "answer_index < length(choices)",
-     "message": "The answer must be one of the choices."},
+     "message": "The answer must be one of the choices.", "broken": {"answer_index": 3}},
     {"type": "check", "each": "choices", "rule": "not contains(item, '?')",
-     "message": "A choice is an answer, not a question."},
+     "message": "A choice is an answer, not a question.",
+     "broken": {"choices": ["Happy?", "Sad", "Angry"]}},
 ]
 
 
@@ -185,16 +186,17 @@ def test_unknown_rule_types_mention_check():
     package["rules"]["assertions"].append({"type": "chek", "rule": "true"})
     with pytest.raises(BlockPackageValidationError) as caught:
         validate_block_package(package, **inventory())
-    assert any("check, or calculate" in item.message for item in caught.value.diagnostics)
+    assert any("check, calculate, or review" in item.message for item in caught.value.diagnostics)
 
 
 def test_block_prompt_teaches_checks():
     prompt = build_block_ai_prompt(block_id="sum-it", label="Sum It", goal="Add numbers.",
                                    size="one_third", trims=["6x9"])
-    assert "- check: {type, rule, message, each?}" in prompt
+    assert "- check: {type, rule, message, broken, each?}" in prompt
+    assert "- review: {type, message}" in prompt
     assert "cv_pattern(text)" in prompt
     assert "- calculate: {type, field, formula, each?}" in prompt
-    assert "Assertion types: nonblank, distinct, member, equals, check, calculate." in prompt
+    assert "Assertion types: nonblank, distinct, member, equals, check, calculate, review." in prompt
     assert "shuffle(wrong + [correct])" in prompt and "hide(word, gap)" in prompt
 
 
@@ -208,7 +210,8 @@ def test_a_pasted_batch_that_breaks_a_check_is_refused_with_its_message():
         payload = package_payload(identifier, size, order)
         payload["rules"]["assertions"].append(
             {"type": "check", "rule": "length(words(instruction)) <= 6",
-             "message": "Keep the instruction to six words or fewer."})
+             "message": "Keep the instruction to six words or fewer.",
+             "broken": {"instruction": "Write one word for every animal you see."}})
         return validate_block_package(payload, available_icons=set(), available_fonts=set())
 
     package_map = {(name, 1): checked(name, size, 10) for name, size in
@@ -315,7 +318,8 @@ def add_up_package(**changes):
                  "formula": "item.a + item.b"},
                 {"type": "calculate", "field": "total", "formula": "sum(problems, item.answer)"},
                 {"type": "check", "each": "problems", "rule": "item.answer <= 20",
-                 "message": "Keep every sum to 20 or less."},
+                 "message": "Keep every sum to 20 or less.",
+                 "broken": {"problems": [{"a": 15, "b": 9}, {"a": 1, "b": 1}]}},
             ],
         },
         "fixtures": {
@@ -483,7 +487,8 @@ def calculated_book_package(identifier, size, order):
     payload["rules"]["answer"] = {"type": "field", "field": "word_count"}
     payload["rules"]["assertions"] += [
         {"type": "calculate", "field": "word_count", "formula": "length(words(instruction))"},
-        {"type": "check", "rule": "word_count <= 6", "message": "Keep the instruction to six words or fewer."},
+        {"type": "check", "rule": "word_count <= 6", "message": "Keep the instruction to six words or fewer.",
+         "broken": {"instruction": "Write one word for every animal you see."}},
     ]
     payload["layout"]["children"].append({"type": "text", "source": "word_count"})
     return validate_block_package(payload, available_icons=set(), available_fonts=set())
@@ -653,3 +658,96 @@ def test_the_dot_grid_shows_the_fields_studio_works_out():
     previews = block_grid.package_preview(saved_block.manifest())
     assert any("RAKE" in example["svg"] for example in previews)
     assert not any(example["problems"] for example in previews)
+
+
+# --- stage 4: every rule proves itself, and Block Lab says what is and is not checked ------
+
+def _with(*assertions, package=None):
+    package = package or add_up_package()
+    package["rules"]["assertions"] += list(assertions)
+    return package
+
+
+def _refusal(package) -> list:
+    with pytest.raises(BlockPackageValidationError) as caught:
+        validate_block_package(package, available_icons=set(), available_fonts=set())
+    return caught.value.diagnostics
+
+
+def test_a_rule_that_does_not_catch_its_broken_example_is_refused():
+    found = _refusal(_with({"type": "check", "rule": "length(question) > 0",
+                            "message": "Write a question.", "broken": {"question": "Hi"}}))
+    assert [(item.code, item.path) for item in found] == [
+        ("rules.check_broken", "$.rules.assertions[3].broken")]
+    assert "does not catch its own broken example" in found[0].message
+    assert "Studio works out some fields itself" in found[0].message
+
+
+def test_a_broken_example_must_still_be_valid_content():
+    found = _refusal(_with({"type": "check", "rule": "length(problems) <= 4",
+                            "message": "At most four sums.", "broken": {"problems": []}}))
+    assert any(item.code == "rules.check_broken" and "must still be valid content" in item.message
+               for item in found)
+
+
+def test_setting_a_field_studio_works_out_does_not_break_anything():
+    found = _refusal(_with({"type": "check", "rule": "total <= 160", "message": "Keep it small.",
+                            "broken": {"total": 999}}))
+    assert any("Studio works out some fields itself" in item.message for item in found)
+
+
+@pytest.mark.parametrize("check, code", [
+    ({"type": "check", "rule": "total < 50", "message": "Small."}, "field.missing"),
+    ({"type": "check", "rule": "total < 50", "message": "Small.", "broken": {}}, "rules.check_broken"),
+    ({"type": "check", "rule": "total < 50", "message": "Small.", "broken": {"sum": 1}},
+     "rules.check_broken"),
+    ({"type": "check", "rule": "total < 50", "message": "Small.", "broken": [1]}, "rules.check_broken"),
+    ({"type": "review"}, "field.missing"),
+    ({"type": "review", "message": ""}, "rules.review_message"),
+    ({"type": "review", "message": "Fun.", "rule": "true"}, "field.unknown"),
+])
+def test_rules_without_a_working_broken_example_or_message_are_refused(check, code):
+    assert code in {item.code for item in _refusal(_with(check))}
+
+
+def test_block_lab_lists_what_studio_checks_works_out_and_cannot_check():
+    from workbook_studio.block_checks import NOT_CHECKED, rules_summary
+
+    package = _with({"type": "review", "message": "The sums suit a 6-year-old."},
+                    {"type": "nonblank", "field": "question"})
+    saved_block = validate_block_package(package, available_icons=set(), available_fonts=set())
+    summary = rules_summary(saved_block.manifest())
+    assert summary == {
+        "checked": ["Keep every sum to 20 or less. (tested: Studio refuses its broken example)",
+                    "'question' is not blank."],
+        "calculated": ["answer in every item of problems", "total"],
+        "review": ["The sums suit a 6-year-old.", NOT_CHECKED],
+    }
+
+
+def test_the_preview_carries_the_rules(tmp_path, monkeypatch):
+    from workbook_studio.definitions import default_registry
+    from workbook_studio.guided_manager import GuidedManager
+
+    monkeypatch.setattr(GuidedManager, "_proof_block_package", staticmethod(
+        lambda package, **_: {"trims": {}, "fixture": "maximum", "age_bands": ["7-9"],
+                              "quality": {}, "previews": []}))
+    manager = GuidedManager(tmp_path, default_registry())
+    preview = manager.preview_block_package(add_up_package())
+    assert preview["rules"]["checked"][0].startswith("Keep every sum to 20 or less.")
+    assert preview["rules"]["calculated"] == ["answer in every item of problems", "total"]
+
+
+def test_the_writer_is_told_what_studio_cannot_check():
+    from test_format_v2_runtime import runtime
+
+    def reviewed(identifier, size, order):
+        payload = calculated_book_package(identifier, size, order).manifest()
+        payload["rules"]["assertions"].append({"type": "review", "message": "Be kind and gentle."})
+        return validate_block_package(payload, available_icons=set(), available_fonts=set())
+
+    book = runtime(package_map={(name, 1): reviewed(name, size, 10) for name, size in
+                                (("quick-practice", "one_fifth"), ("guided-practice", "one_third"),
+                                 ("project-page", "full"))})
+    notes = writer_notes(book)
+    assert "Studio cannot check these, so take extra care with them:\n- guided-practice: Be kind" in notes

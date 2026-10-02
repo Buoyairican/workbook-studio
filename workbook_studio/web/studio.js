@@ -1825,6 +1825,15 @@ function blockLabPreviewProblems(preview) {
   return Object.entries(preview.quality || {}).flatMap(([band, trims]) => Object.entries(trims).flatMap(([trim, quality]) =>
     (quality.failures || []).map((failure) => `Ages ${band} on ${trim}: ${failure}${quality.fill !== null && quality.fill !== undefined ? ` (${Math.floor(quality.fill * 100)}% filled)` : ''}`))).join('\n');
 }
+// What Studio guarantees for every page of this block, and what a person must still look at.
+function blockLabRulesMarkup(rules) {
+  if (!rules) return '';
+  const group = (title, note, items, kind, empty) => (items.length || empty) ? `<div class="block-rules-group block-rules-${kind}"><strong>${safe(title)}</strong><small>${safe(items.length ? note : empty)}</small>${items.length ? `<ul>${items.map((item) => `<li>${safe(item)}</li>`).join('')}</ul>` : ''}</div>` : '';
+  return `<section class="block-rules"><h5>Rules for every page</h5>
+    ${group('✓ Checked by Studio', 'A page that breaks one of these is refused.', rules.checked || [], 'checked', 'None yet. Ask the AI to add checks for what can be counted or compared.')}
+    ${group('⚙ Worked out by Studio', 'ChatGPT never has to get these right.', rules.calculated || [], 'calculated', '')}
+    ${group('👁 Not checked by Studio', 'Look at these on the finished pages yourself.', rules.review || [], 'review', '')}</section>`;
+}
 function blockLabPreviewMarkup() {
   const preview = state.blockLabPreview;
   if (!preview) return '';
@@ -1840,7 +1849,7 @@ function blockLabPreviewMarkup() {
   const summary = preview.can_save
     ? `Prints well for ages ${preview.age_bands.join(', ')}. Look at the pictures, then approve to save this version.`
     : 'This block does not print well at any reader age yet. Copy the problems below back to the AI and ask for a corrected package.';
-  return `<div class="block-preview"><h4>Preview: ${safe(preview.label)} v${preview.version}</h4><p>${safe(summary)}</p>${rows}<div class="button-row"><button class="button button-primary" id="block-lab-approve" type="button" data-task-key="block-save" ${preview.can_save ? '' : 'disabled'}>Approve and save block</button>${preview.can_save ? '' : '<button class="button" id="block-lab-copy-correction" type="button">Copy a correction request for ChatGPT</button>'}</div></div>`;
+  return `<div class="block-preview"><h4>Preview: ${safe(preview.label)} v${preview.version}</h4><p>${safe(summary)}</p>${blockLabRulesMarkup(preview.rules)}${rows}<div class="button-row"><button class="button button-primary" id="block-lab-approve" type="button" data-task-key="block-save" ${preview.can_save ? '' : 'disabled'}>Approve and save block</button>${preview.can_save ? '' : '<button class="button" id="block-lab-copy-correction" type="button">Copy a correction request for ChatGPT</button>'}</div></div>`;
 }
 async function importBlockLabPackage() {
   const textarea = $('#block-lab-package');

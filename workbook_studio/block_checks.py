@@ -1245,8 +1245,8 @@ def failures(check: dict[str, Any], content: Any) -> list[str]:
 def _validate_check(check: dict[str, Any], path: str, schema: dict[str, Any], problems: Any) -> None:
     from . import block_packages as packages
 
-    packages._exact_fields(check, {"type", "rule", "message", "each"}, path, problems,
-                           required={"type", "rule", "message"})
+    packages._exact_fields(check, {"type", "rule", "message", "each", "broken"}, path, problems,
+                           required={"type", "rule", "message", "broken"})
     message = check.get("message")
     if not isinstance(message, str) or not message.strip() or len(message) > MAX_MESSAGE_CHARS:
         problems.add("rules.check_message", f"{path}.message",
@@ -1260,6 +1260,72 @@ def _validate_check(check: dict[str, Any], path: str, schema: dict[str, Any], pr
     fields = set(properties) if isinstance(properties, dict) else set()
     for problem in rule_problems(check.get("rule"), fields, each=each is not None):
         problems.add("rules.check_rule", f"{path}.rule", problem)
+    broken = check.get("broken")
+    if "broken" in check and (not isinstance(broken, dict) or not broken
+                              or any(name not in fields for name in broken)):
+        problems.add("rules.check_broken", f"{path}.broken",
+                     "\"broken\" must change some fields of fixtures.normal so that this rule is "
+                     "broken, e.g. {\"words\": [\"frog\", \"cat\", \"dog\"]}.")
+
+
+def _validate_review(review: dict[str, Any], path: str, problems: Any) -> None:
+    from . import block_packages as packages
+
+    packages._exact_fields(review, {"type", "message"}, path, problems)
+    message = review.get("message")
+    if not isinstance(message, str) or not message.strip() or len(message) > MAX_MESSAGE_CHARS:
+        problems.add("rules.review_message", f"{path}.message",
+                     f"Every review rule needs a message of 1 to {MAX_MESSAGE_CHARS} characters "
+                     "saying what a person must look at.")
+
+
+def _broken_problems(rules: Any, fixtures: Any, schema: Any) -> list[tuple[str, str]]:
+    """(path, why) for every check that does not catch its own broken example.
+
+    The broken example is fixtures.normal with the check's "broken" fields
+    changed.  It must still be valid content, and this check must refuse it:
+    a rule that cannot tell good from bad is no rule at all.
+    """
+    from jsonschema import Draft202012Validator
+
+    normal = fixtures.get("normal") if isinstance(fixtures, dict) else None
+    if not isinstance(normal, dict):
+        return []
+    try:
+        validator = Draft202012Validator(schema)
+    except Exception:                 # the schema's own problem is reported already
+        return []
+    calcs, found = calculations(rules), []
+    for index, check in _checks(rules):
+        broken = check.get("broken")
+        if not isinstance(broken, dict) or not broken:
+            continue
+        path = f"$.rules.assertions[{index}].broken"
+        example = {**_stored(normal), **_stored(broken)}
+        try:
+            fill(calcs, example)
+        except RuleError as error:
+            found.append((path, f"The broken example cannot be worked out: {error}"))
+            continue
+        errors = sorted(validator.iter_errors(example), key=lambda item: item.message)
+        if errors:
+            where = ".".join(str(part) for part in errors[0].absolute_path) or "content"
+            found.append((path, "The broken example must still be valid content, so that only "
+                                f"this rule refuses it: {where}: {errors[0].message}"))
+        elif not failures(check, example):
+            found.append((path, "This rule does not catch its own broken example, so it cannot "
+                                "tell a good page from a bad one. Fix the rule or the example"
+                                + (" (Studio works out some fields itself: change the fields "
+                                   "the writer writes)." if calcs else ".")))
+    return found
+
+
+def _reviews(rules: Any) -> list[tuple[int, dict[str, Any]]]:
+    assertions = rules.get("assertions") if isinstance(rules, dict) else None
+    if not isinstance(assertions, list):
+        return []
+    return [(index, item) for index, item in enumerate(assertions)
+            if isinstance(item, dict) and item.get("type") == "review"]
 
 
 def _checks(rules: Any) -> list[tuple[int, dict[str, Any]]]:
@@ -1274,8 +1340,9 @@ def _checks(rules: Any) -> list[tuple[int, dict[str, Any]]]:
 # Hooking into the package checks
 # =============================================================================================
 
-_TYPES = {"check", "calculate"}
-_TYPES_MESSAGE = "Assertion type must be nonblank, distinct, member, equals, check, or calculate."
+_TYPES = {"check", "calculate", "review"}
+_TYPES_MESSAGE = ("Assertion type must be nonblank, distinct, member, equals, check, calculate, "
+                  "or review.")
 
 # package fingerprint -> its calculations, for the block registries that only know the fingerprint
 _CALCULATED: dict[str, list[dict[str, Any]]] = {}
@@ -1321,6 +1388,8 @@ def install() -> None:
         problems.items[before:] = kept
         for index, item in _checks(value):
             _validate_check(item, f"$.rules.assertions[{index}]", schema, problems)
+        for index, item in _reviews(value):
+            _validate_review(item, f"$.rules.assertions[{index}]", problems)
         _validate_calculations(assertions, schema, problems)
 
     packages._validate_rules = validate_rules
@@ -1331,6 +1400,14 @@ def install() -> None:
     original_fixtures = packages._validate_fixtures
 
     def validate_fixtures(value, schema, rules, problems):
+        filled_fixtures(value, schema, rules, problems)
+        # Only rules that can be read, over examples that are good, can be tested.
+        if not any(problem.path.startswith(("$.rules", "$.fixtures", "$.content_schema"))
+                   for problem in problems.items):
+            for path, why in _broken_problems(rules, value, schema):
+                problems.add("rules.check_broken", path, why)
+
+    def filled_fixtures(value, schema, rules, problems):
         calcs = calculations(rules)
         if not calcs or not isinstance(value, dict):
             return original_fixtures(value, schema, rules, problems)
@@ -1427,9 +1504,44 @@ def install() -> None:
     packages._studio_checks = True
 
 
+_PLAIN_ASSERTIONS = {
+    "nonblank": lambda item: f"'{item.get('field')}' is not blank.",
+    "distinct": lambda item: f"'{item.get('field')}' has no repeats.",
+    "member": lambda item: f"'{item.get('value_field')}' is one of '{item.get('array_field')}'.",
+    "equals": lambda item: f"'{item.get('left_field')}' is the same as '{item.get('right_field')}'.",
+}
+NOT_CHECKED = ("Whether the words suit the reader's age, make sense, are kind, and match the "
+               "pictures in meaning. Look at a few finished pages yourself.")
+
+
+def rules_summary(manifest: Any) -> dict[str, list[str]]:
+    """A block's rules in plain words, for Block Lab: what Studio checks, works out, cannot check."""
+    rules = manifest.get("rules") if isinstance(manifest, dict) else None
+    assertions = rules.get("assertions") if isinstance(rules, dict) else None
+    checked, calculated = [], []
+    for item in assertions if isinstance(assertions, list) else []:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind in _PLAIN_ASSERTIONS:
+            checked.append(_PLAIN_ASSERTIONS[kind](item))
+        elif kind == "check" and isinstance(item.get("message"), str):
+            checked.append(f"{item['message']} (tested: Studio refuses its broken example)")
+    for calc in calculations(rules):
+        calculated.append(f"{calc['field']}" if calc.get("each") is None
+                          else f"{calc['field']} in every item of {calc['each']}")
+    answer = rules.get("answer") if isinstance(rules, dict) else None
+    if isinstance(answer, dict) and answer.get("type") == "indexed_choice":
+        checked.append("The answer points at one of the choices.")
+    if isinstance(answer, dict) and answer.get("type") == "classic":
+        checked.append("Studio's own puzzle checks: every puzzle can be solved.")
+    reviews = [item["message"] for _, item in _reviews(rules) if isinstance(item.get("message"), str)]
+    return {"checked": checked, "calculated": calculated, "review": reviews + [NOT_CHECKED]}
+
+
 def writer_notes(runtime: Any) -> str:
     """The rules and calculated fields of a format's blocks, for the writing prompt."""
-    rules, fields = [], []
+    rules, fields, reviews = [], [], []
     for block_id, package in sorted(getattr(runtime, "packages", {}).items()):
         try:
             block_rules = package.manifest().get("rules")
@@ -1438,6 +1550,8 @@ def writer_notes(runtime: Any) -> str:
         rules += [f"- {block_id}: {message}" for message in
                   dict.fromkeys(item["message"] for _, item in _checks(block_rules)
                                 if isinstance(item.get("message"), str))]
+        reviews += [f"- {block_id}: {item['message']}" for _, item in _reviews(block_rules)
+                    if isinstance(item.get("message"), str)]
         calcs = calculations(block_rules)
         if calcs:
             fields.append(f"- {block_id}: " + ", ".join(
@@ -1450,6 +1564,9 @@ def writer_notes(runtime: Any) -> str:
     if fields:
         parts.append("Studio works out these fields itself and replaces whatever is written in "
                      "them, so you may leave them out:\n" + "\n".join(fields))
+    if reviews:
+        parts.append("Studio cannot check these, so take extra care with them:\n"
+                     + "\n".join(reviews))
     return "\n".join(parts)
 
 

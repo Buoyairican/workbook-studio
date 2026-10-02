@@ -48,3 +48,31 @@ def test_the_page_editor_hides_studios_fields_and_works_them_out_on_save(tmp_pat
     problems = content["problems"]
     assert problems[0]["a"] == 11 and problems[0]["answer"] == 11 + problems[0]["b"]
     assert content["total"] == sum(item["answer"] for item in problems)
+
+
+def test_block_lab_preview_lists_what_studio_checks_and_what_it_cannot(tmp_path):
+    import os
+
+    from test_block_checks import add_up_package
+
+    package = add_up_package()
+    package["rules"]["assertions"].append({"type": "review", "message": "The sums suit a 6-year-old."})
+    with running_app(tmp_path / "books") as base, sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1200, "height": 900})
+            page.goto(base)
+            page.locator("#open-library").click()
+            page.locator('[data-library-tab="blocks"]').click()
+            page.locator("#block-lab-package").fill(json.dumps(package))
+            page.locator("#block-lab-import").click()
+            rules = page.locator(".block-rules")
+            rules.wait_for(timeout=120_000)
+            text = rules.inner_text()
+            assert "Checked by Studio" in text and "Keep every sum to 20 or less." in text
+            assert "Worked out by Studio" in text and "answer in every item of problems" in text
+            assert "Not checked by Studio" in text and "The sums suit a 6-year-old." in text
+            if os.environ.get("STUDIO_SHOTS"):
+                rules.screenshot(path=os.path.join(os.environ["STUDIO_SHOTS"], "block-rules.png"))
+        finally:
+            browser.close()
