@@ -9,6 +9,14 @@ it installs pinned dependencies into this project's `.venv` and installs
 Chromium without changing your global Python packages. The launcher opens a private
 browser interface on `127.0.0.1`. Use **Quit Studio** in the sidebar when done.
 
+**Studio updates itself.** Each time you open it from the desktop icon, it
+checks GitHub and, if there is a newer version, downloads it (like `git pull`),
+installs any new packages it needs, and opens the new version. Your books in
+`book/` are never touched. Without internet it simply opens as it is. If some
+of Studio's own files were changed on this PC, it does not overwrite them: it
+opens the current version and says so. To switch this off, put an empty file
+called `no-auto-update.txt` next to the launcher.
+
 The installer also puts a **Workbook Studio** icon on your desktop; double-click
 it to open Studio. If the icon is missing (or you installed before it existed),
 double-click [Create Desktop Icon.cmd](Create%20Desktop%20Icon.cmd) once.

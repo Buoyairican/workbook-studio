@@ -1,6 +1,7 @@
 """Windows-friendly single-click launcher for the private local web app."""
 from __future__ import annotations
 
+import os
 import socket
 import threading
 import time
@@ -45,6 +46,32 @@ def _stop_old(port: int, session: dict, wait: float = 20.0) -> bool:
     return False
 
 
+def _updated_itself(args: list[str]) -> bool:
+    """Pull the newest Studio from GitHub; True when it did and the new one was started.
+
+    The program already loaded here is the old one, so after an update a fresh
+    launcher starts the new code and this one stops.
+    """
+    import subprocess
+    import sys
+
+    from . import auto_update
+
+    if auto_update.update()["state"] != "updated":
+        return False
+    options = {"cwd": str(auto_update.ROOT), "stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        options["start_new_session"] = True
+    try:
+        subprocess.Popen([sys.executable, "-m", "workbook_studio.launch", "--no-update", *args],
+                         **options)
+    except OSError:
+        return False             # open this copy instead; the files on disk are already new
+    return True
+
+
 def main(argv: list[str] | None = None) -> None:
     import sys
 
@@ -53,6 +80,8 @@ def main(argv: list[str] | None = None) -> None:
     from .webapp import create_app
 
     args = sys.argv[1:] if argv is None else argv
+    if "--no-update" not in args and _updated_itself(args):
+        return
     replace, no_browser = "--replace" in args, "--no-browser" in args
     preferred = 8765
     if _already_running(preferred):
